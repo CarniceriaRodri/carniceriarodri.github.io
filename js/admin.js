@@ -249,6 +249,281 @@
     }catch(error){status('syncVerifiedStatus','No se pudo sincronizar: '+error.message)}
     finally{button.disabled=false}
   });
+
+  let pendingWebCatalogImport=null;
+  function normalizeWebCsvHeader(value){return normalizedText(value).replace(/[^a-z0-9]/g,'')}
+  function parseWebCatalogCsvText(text){
+    const firstLine=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/,1)[0]||'';
+    const delimiterCounts=[';','\t',','].map(delimiter=>{
+      let count=0,quoted=false;
+      for(let i=0;i<firstLine.length;i++){
+        if(firstLine[i]==='"'){if(quoted&&firstLine[i+1]==='"')i++;else quoted=!quoted}
+        else if(firstLine[i]===delimiter&&!quoted)count++;
+      }
+      return {delimiter,count};
+    }).sort((a,b)=>b.count-a.count);
+    const delimiter=delimiterCounts[0].delimiter;
+    const rows=[];let row=[],cell='',quoted=false;
+    for(let i=0;i<text.length;i++){
+      const char=text[i];
+      if(char==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++}else quoted=!quoted}
+      else if(char===delimiter&&!quoted){row.push(cell);cell=''}
+      else if((char==='\r'||char==='\n')&&!quoted){if(char==='\r'&&text[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}
+      else cell+=char;
+    }
+    if(quoted)throw Error('El CSV tiene comillas sin cerrar.');
+    if(cell||row.length){row.push(cell);rows.push(row)}
+    const usable=rows.filter(record=>record.some(value=>String(value||'').trim()));
+    if(usable.length<2)throw Error('El archivo no contiene productos.');
+    const headers=usable[0].map(normalizeWebCsvHeader);
+    const indexOf=aliases=>headers.findIndex(header=>aliases.includes(header));
+    const nameIndex=indexOf(['producto','nombre','name','articulo','articuloenventa']);
+    const categoryIndex=indexOf(['categoria','category','familia','seccion']);
+    const priceIndex=indexOf(['pvp','precio','price','importe','preciounidad','precioporkilo','preciokg']);
+    const idIndex=indexOf(['id','idsysme','idarticulo','idproducto']);
+    const codeIndex=indexOf(['codbarras','codigobarras','barcode','ean','codigo']);
+    const unitIndex=indexOf(['unidad','tipoventa','saleunit','unit','unidadventa']);
+    if(nameIndex<0||priceIndex<0)throw Error('Faltan las columnas Producto y Pvp (o Nombre y Precio).');
+    const parseCents=value=>{
+      let raw=String(value||'').trim().replace(/[€\s]/g,'').replace(/[^\d,.-]/g,'');
+      if(!raw)return NaN;
+      const comma=raw.lastIndexOf(','),dot=raw.lastIndexOf('.');
+      let normalized=raw;
+      if(comma>=0&&dot>=0){
+        normalized=comma>dot?raw.replace(/\./g,'').replace(',', '.'):raw.replace(/,/g,'');
+      }else if(comma>=0){
+        const pieces=raw.split(',');
+        normalized=pieces.length===2&&pieces[1].length<=2?pieces[0]+'.'+pieces[1]:raw.replace(/,/g,'');
+      }else if(dot>=0&&((raw.match(/\./g)||[]).length>1)){
+        const pieces=raw.split('.');
+        normalized=pieces.slice(0,-1).join('')+'.'+pieces[pieces.length-1];
+      }
+      const amount=Number(normalized);
+      return Number.isFinite(amount)&&amount>0&&amount<=9999999.99?Math.round(amount*100):NaN;
+    };
+    const saleUnit=(unit,name,category)=>{
+      const forced=normalizedText(name);
+      if(/\balitas?\s+(?:de\s+)?pollo\s+(?:barbacoa|especia\s+pinchito)\b/.test(forced))return 'kg';
+      const value=normalizedText(unit);
+      if(/\bkg\b|kilo|kilogram|granel/.test(value))return 'kg';
+      if(/\bud\b|unidad|unid|pieza|unit/.test(value))return 'ud';
+      const searchable=normalizedText(category+' '+name);
+      return /refresco|bebida|agua|cerveza|vino|whisky|licor|gaseosa|aquarius|cocacola|coca cola|7 ?up|aceitun|encurtid|dulcesol|especia|barraca|icarben|vidal|pan|huev|barbacoa|conserva/.test(searchable)?'ud':'kg';
+    };
+    const distinct=new Map();
+    for(let r=1;r<usable.length;r++){
+      const values=usable[r],name=String(values[nameIndex]||'').trim();
+      if(!name)continue;
+      const category=String(categoryIndex<0?'':values[categoryIndex]||'').trim()||'General';
+      const priceCents=parseCents(values[priceIndex]);
+      if(!Number.isFinite(priceCents))throw Error('Revisa el precio de «'+name+'».');
+      const record={name,category,priceCents,sourceId:idIndex<0?'':String(values[idIndex]||'').trim(),barcode:codeIndex<0?'':String(values[codeIndex]||'').trim(),saleUnit:saleUnit(unitIndex<0?'':values[unitIndex],name,category)};
+      distinct.set(normalizedText(category)+'\u0000'+normalizedText(name),record);
+    }
+    if(!distinct.size)throw Error('No se han encontrado filas de productos con precio.');
+    return Array.from(distinct.values());
+  }
+  async function readAllWebCatalogRows(table,columns){
+    const result=[];
+    for(let start=0;;start+=500){
+      const {data,error}=await client.from(table).select(columns).range(start,start+499);
+      if(error)throw error;
+      result.push(...(data||[]));
+      if(!data||data.length<500)break;
+    }
+    return result;
+  }
+  async function fetchWebCatalogImportSnapshot(){
+    const [products,categories,options]=await Promise.all([
+      readAllWebCatalogRows('products','id,name,category,image,base_price_cents,active,sort_order,sale_unit'),
+      readAllWebCatalogRows('categories','id,name,tagline,sort_order,active'),
+      readAllWebCatalogRows('product_options','id,product_id,label,price_cents,active,sort_order')
+    ]);
+    return {products,categories,options};
+  }
+  function webProductSlug(value){
+    return normalizedText(value).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,72)||'producto';
+  }
+  function buildWebCatalogImportPlan(rows,snapshot){
+    const categories=snapshot.categories||[],products=snapshot.products||[],options=snapshot.options||[];
+    const categoryById=new Map(categories.map(category=>[String(category.id),category]));
+    const categoryByName=new Map(categories.map(category=>[normalizedText(category.name),category]));
+    const productById=new Map(products.map(product=>[String(product.id),product]));
+    const productsByName=new Map();
+    for(const product of products){
+      const key=normalizedText(product.name);
+      if(!productsByName.has(key))productsByName.set(key,[]);
+      productsByName.get(key).push(product);
+    }
+    const optionRows=new Map();
+    for(const option of options){
+      const key=String(option.product_id);
+      if(!optionRows.has(key))optionRows.set(key,[]);
+      optionRows.get(key).push(option);
+    }
+    const usedProductIds=new Set(),knownIds=new Set(products.map(product=>String(product.id)));
+    const newCategories=[],pendingCategories=new Map(),planned=[];
+    let nextProductOrder=products.reduce((value,product)=>Math.max(value,Number(product.sort_order||0)),0)+1;
+    let nextCategoryOrder=categories.reduce((value,category)=>Math.max(value,Number(category.sort_order||0)),0)+10;
+    const catalogue=window.PRODUCTOS||[];
+    const standardOptionLabels=new Set(['unidad','por unidad','unidad de venta','por kilo','kilo','kg','ud','precio','precio base','a granel','venta']);
+    const staticCategoryName=value=>{
+      const category=categoryById.get(String(value));
+      return normalizedText(category?.name||value);
+    };
+    const findExisting=row=>{
+      const sourceId=String(row.sourceId||'');
+      const idMatch=sourceId?productById.get(sourceId):null;
+      if(idMatch&&normalizedText(idMatch.name)===normalizedText(row.name)&&!usedProductIds.has(String(idMatch.id)))return idMatch;
+      const named=productsByName.get(normalizedText(row.name))||[];
+      const rowCategory=normalizedText(row.category);
+      const sameCategory=named.filter(product=>{
+        const currentCategory=categoryById.get(String(product.category));
+        return normalizedText(currentCategory?.name||product.category)===rowCategory||normalizedText(product.category)===rowCategory;
+      }).filter(product=>!usedProductIds.has(String(product.id)));
+      if(sameCategory.length===1)return sameCategory[0];
+      const available=named.filter(product=>!usedProductIds.has(String(product.id)));
+      return available.length===1?available[0]:null;
+    };
+    const findStatic=row=>{
+      const named=catalogue.filter(product=>normalizedText(product.nombre)===normalizedText(row.name));
+      const sameCategory=named.filter(product=>staticCategoryName(product.cat)===normalizedText(row.category));
+      if(sameCategory.length===1)return sameCategory[0];
+      return named.length===1?named[0]:null;
+    };
+    for(const row of rows){
+      if(isRetiredCategory(row.category)||isRetiredCategory(row.name))continue;
+      const existing=findExisting(row);
+      if(existing){
+        usedProductIds.add(String(existing.id));
+        const staticMatch=findStatic(row);
+        const allOptions=optionRows.get(String(existing.id))||[];
+        const activeOptions=allOptions.filter(option=>option.active===true);
+        let optionsToUpdate=[],reactivateOption=null,addDefaultOption=activeOptions.length===0,ambiguousOptions=false;
+        if(!activeOptions.length){reactivateOption=allOptions.find(option=>standardOptionLabels.has(normalizedText(option.label)))||null;if(reactivateOption)addDefaultOption=false;}
+        if(activeOptions.length===1)optionsToUpdate=activeOptions;
+        else if(activeOptions.length>1){
+          const uniquePrices=new Set(activeOptions.map(option=>Number(option.price_cents)));
+          if(uniquePrices.size===1)optionsToUpdate=activeOptions;
+          else{
+            const base=activeOptions.find(option=>standardOptionLabels.has(normalizedText(option.label)));
+            if(base)optionsToUpdate=[base];else ambiguousOptions=true;
+          }
+        }
+        planned.push({kind:'update',row,existing,optionsToUpdate,reactivateOption,addDefaultOption,ambiguousOptions,staticMatch});
+        continue;
+      }
+      let categoryRecord=categoryByName.get(normalizedText(row.category))||categoryById.get(row.category);
+      const categoryKey=normalizedText(row.category);
+      if(!categoryRecord){
+        categoryRecord=pendingCategories.get(categoryKey);
+        if(!categoryRecord){
+          let id=webProductSlug(row.category),suffix=2;
+          while(categoryById.has(id)||categories.some(item=>String(item.id)===id)||newCategories.some(item=>item.id===id))id=webProductSlug(row.category)+'-'+suffix++;
+          categoryRecord={id,name:row.category,tagline:'',sort_order:nextCategoryOrder,active:true};
+          nextCategoryOrder+=10;newCategories.push(categoryRecord);pendingCategories.set(categoryKey,categoryRecord);categoryById.set(id,categoryRecord);
+        }
+      }
+      const staticMatch=findStatic(row);
+      let id=staticMatch&&staticMatch.id&&!knownIds.has(String(staticMatch.id))?String(staticMatch.id):'mostrador-'+webProductSlug(row.category)+'-'+webProductSlug(row.name);
+      id=id.slice(0,150);
+      const baseId=id;let suffix=2;
+      while(knownIds.has(id))id=(baseId.slice(0,140)+'-'+suffix++);
+      knownIds.add(id);
+      const product={
+        id,name:row.name,description:'',category:categoryRecord.id,
+        image:staticMatch?.imagenBiblioteca||null,base_price_cents:row.priceCents,
+        sale_unit:row.saleUnit,active:true,sort_order:nextProductOrder++
+      };
+      planned.push({kind:'insert',row,product,category:categoryRecord,staticMatch});
+    }
+    const newProductCount=planned.filter(item=>item.kind==='insert').length;
+    const updateCount=planned.filter(item=>item.kind==='update').length;
+    const ambiguousOptionCount=planned.filter(item=>item.ambiguousOptions).length;
+    return {rows:planned,newCategories,newProductCount,updateCount,ambiguousOptionCount,sourceRowCount:rows.length};
+  }
+  $('catalogCsvFile').addEventListener('change',()=>{
+    pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;$('catalogCsvPreview').textContent='';
+    status('catalogCsvStatus','');
+  });
+  $('reviewCatalogCsv').addEventListener('click',async()=>{
+    const file=$('catalogCsvFile').files?.[0];
+    if(!file){status('catalogCsvStatus','Selecciona primero el CSV exportado desde Mostrador.');return}
+    const button=$('reviewCatalogCsv');button.disabled=true;status('catalogCsvStatus','Revisando el archivo…');
+    try{
+      const bytes=await file.arrayBuffer();let raw=new TextDecoder('utf-8').decode(bytes);
+      if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-1252').decode(bytes);
+      const rows=parseWebCatalogCsvText(raw.replace(/^\uFEFF/,''));
+      const plan=buildWebCatalogImportPlan(rows,await fetchWebCatalogImportSnapshot());
+      pendingWebCatalogImport={rows,fileName:file.name};
+      $('catalogCsvPreview').textContent=rows.length+' productos: '+plan.updateCount+' existentes, '+plan.newProductCount+' nuevos, '+plan.newCategories.length+' categorías nuevas.'+(plan.ambiguousOptionCount?' '+plan.ambiguousOptionCount+' productos tienen varias opciones con precios distintos; se conservarán para revisión.':'');
+      $('importCatalogCsv').disabled=false;status('catalogCsvStatus','Archivo revisado: '+file.name+'.');
+    }catch(error){pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;status('catalogCsvStatus','No se pudo revisar: '+(error.message||String(error)))}
+    finally{button.disabled=false}
+  });
+  async function applyWebCatalogImport(plan){
+    for(const category of plan.newCategories){
+      const {error}=await client.from('categories').insert(category);
+      if(error)throw Error('No se pudo crear la categoría «'+category.name+'»: '+error.message);
+    }
+    let added=0,updated=0,failed=0;const failures=[];
+    const operations=plan.rows;
+    for(let start=0;start<operations.length;start+=5){
+      const batch=operations.slice(start,start+5);
+      await Promise.all(batch.map(async item=>{
+        try{
+          if(item.kind==='insert'){
+            const {error}=await client.from('products').insert(item.product);
+            if(error)throw error;
+            const label=item.row.saleUnit==='kg'?'Por kilo':'Unidad';
+            const {error:optionError}=await client.from('product_options').insert({product_id:item.product.id,label,price_cents:item.row.priceCents,active:true,sort_order:0});
+            if(optionError)throw optionError;
+            added++;
+          }else{
+            const productPatch={base_price_cents:item.row.priceCents,sale_unit:item.row.saleUnit};
+            if(!item.existing.image&&item.staticMatch?.imagenBiblioteca)productPatch.image=item.staticMatch.imagenBiblioteca;
+            const {error}=await client.from('products').update(productPatch).eq('id',item.existing.id);
+            if(error)throw error;
+            for(const option of item.optionsToUpdate){
+              const {error:optionError}=await client.from('product_options').update({price_cents:item.row.priceCents}).eq('id',option.id);
+              if(optionError)throw optionError;
+            }
+            if(item.reactivateOption){
+              const {error:optionError}=await client.from('product_options').update({price_cents:item.row.priceCents,active:true}).eq('id',item.reactivateOption.id);
+              if(optionError)throw optionError;
+            }
+            if(item.addDefaultOption){
+              const label=item.row.saleUnit==='kg'?'Por kilo':'Unidad';
+              const {error:optionError}=await client.from('product_options').insert({product_id:item.existing.id,label,price_cents:item.row.priceCents,active:true,sort_order:0});
+              if(optionError)throw optionError;
+            }
+            updated++;
+          }
+        }catch(error){failed++;failures.push(item.row.name+': '+(error.message||String(error)))}
+      }));
+    }
+    await loadProducts();
+    return {added,updated,failed,failures,ambiguous:plan.ambiguousOptionCount};
+  }
+  $('importCatalogCsv').addEventListener('click',async()=>{
+    if(!pendingWebCatalogImport)return;
+    const button=$('importCatalogCsv'),review=$('reviewCatalogCsv');
+    button.disabled=review.disabled=true;status('catalogCsvStatus','Comprobando el catálogo actual…');
+    try{
+      const snapshot=await fetchWebCatalogImportSnapshot();
+      const plan=buildWebCatalogImportPlan(pendingWebCatalogImport.rows,snapshot);
+      const message='Se importarán '+plan.updateCount+' productos existentes y '+plan.newProductCount+' nuevos. Las fotos y la visibilidad existentes se conservan; las opciones con precios distintos no se modifican. ¿Continuar?';
+      if(!confirm(message)){status('catalogCsvStatus','Importación cancelada.');return}
+      status('catalogCsvStatus','Actualizando precios y productos…');
+      const result=await applyWebCatalogImport(plan);
+      pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;
+      $('catalogCsvPreview').textContent='';
+      $('catalogCsvFile').value='';
+      status('catalogCsvStatus','Importación terminada: '+result.updated+' productos actualizados, '+result.added+' nuevos y '+result.failed+' errores.'+(result.ambiguous?' · '+result.ambiguous+' con varias opciones de precios conservadas para revisión.':'')+(result.failures.length?' '+result.failures.slice(0,3).join(' | '):''));
+    }catch(error){status('catalogCsvStatus','La importación quedó incompleta: '+(error.message||String(error)))}
+    finally{button.disabled=!pendingWebCatalogImport;review.disabled=false}
+  });
+
   async function loadProducts(){
    const openOptionPanels=new Set(Array.from(document.querySelectorAll('.options-details[open]')).map(el=>el.dataset.productOptions));
    status('adminStatus','Cargando productos…');
