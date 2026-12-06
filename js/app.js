@@ -92,12 +92,20 @@
   const escapeHtml = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-  // Sustituir imágenes no disponibles; los eventos inline quedan prohibidos por CSP.
+  // Si falla la imagen asignada, intentar primero la foto exacta del catálogo y,
+  // si tampoco existe, mostrar el logotipo como respaldo.
   document.addEventListener('error', event => {
     const image = event.target;
-    if (!(image instanceof HTMLImageElement) || image.dataset.fallbackApplied) return;
-    image.dataset.fallbackApplied = 'true';
+    if (!(image instanceof HTMLImageElement)) return;
     image.removeAttribute('srcset');
+    const productFallback = image.dataset.productFallback;
+    if (!image.dataset.productFallbackTried && productFallback && image.src !== new URL(productFallback, document.baseURI).href) {
+      image.dataset.productFallbackTried = 'true';
+      image.src = productFallback;
+      return;
+    }
+    if (image.dataset.logoFallbackTried) return;
+    image.dataset.logoFallbackTried = 'true';
     image.src = 'img/logo.jpg';
   }, true);
 
@@ -156,7 +164,7 @@
     return `
       <article class="card${p.cat === 'bebidas' ? ' card--bebidas' : ''}" data-id="${escapeHtml(p.id)}" data-search="${escapeHtml(normalize(keywords))}">
         <div class="card-img">
-          <img src="${escapeHtml(imageForProduct(p))}" alt="${escapeHtml(p.nombre)}" loading="lazy" width="600" height="450" decoding="async">
+          <img src="${escapeHtml(imageForProduct(p))}" data-product-fallback="${escapeHtml(publicImageUrl(window.RODRI_IMAGE_FOR_NAME?.(p.nombre)))}" alt="${escapeHtml(p.nombre)}" loading="lazy" width="600" height="450" decoding="async">
           ${p.etiqueta ? `<span class="tag">${escapeHtml(p.etiqueta)}</span>` : ''}
           ${p.precioDemo ? '<span class="tag">Precio de prueba</span>' : ''}
         </div>
