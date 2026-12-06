@@ -319,8 +319,8 @@
       const priceCents=parseCents(values[priceIndex]);
       if(!Number.isFinite(priceCents))throw Error('Revisa el precio de «'+name+'».');
       const rawImage=imageIndex<0?'':String(values[imageIndex]||'').trim();
-      const imagePath=rawImage.replace(/^\\/+|\\/g,'/');
-      if(imagePath&&(imagePath.includes('..')||/[?#\\r\\n]/.test(imagePath)||!imagePath.startsWith('img/productos/biblioteca/')))throw Error('Ruta de imagen no válida para «'+name+'».');
+      const imagePath=rawImage.replace(/\\/g,'/').replace(/^\/+/,'');
+      if(imagePath&&(imagePath.includes('..')||imagePath.includes('?')||imagePath.includes('#')||imagePath.includes('\r')||imagePath.includes('\n')||!imagePath.startsWith('img/productos/biblioteca/')))throw Error('Ruta de imagen no válida para «'+name+'».');
       const record={name,category,priceCents,sourceId:idIndex<0?'':String(values[idIndex]||'').trim(),barcode:codeIndex<0?'':String(values[codeIndex]||'').trim(),saleUnit:saleUnit(unitIndex<0?'':values[unitIndex],name,category),imagePath};
       distinct.set(normalizedText(category)+'\u0000'+normalizedText(name),record);
     }
