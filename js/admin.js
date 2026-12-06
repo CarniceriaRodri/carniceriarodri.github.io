@@ -283,6 +283,7 @@
     const idIndex=indexOf(['id','idsysme','idarticulo','idproducto']);
     const codeIndex=indexOf(['codbarras','codigobarras','barcode','ean','codigo']);
     const unitIndex=indexOf(['unidad','tipoventa','saleunit','unit','unidadventa']);
+    const imageIndex=indexOf(['imagen','image','imagenruta','rutaimagen','imagepath','foto']);
     if(nameIndex<0||priceIndex<0)throw Error('Faltan las columnas Producto y Pvp (o Nombre y Precio).');
     const parseCents=value=>{
       let raw=String(value||'').trim().replace(/[€\s]/g,'').replace(/[^\d,.-]/g,'');
@@ -317,7 +318,10 @@
       const category=String(categoryIndex<0?'':values[categoryIndex]||'').trim()||'General';
       const priceCents=parseCents(values[priceIndex]);
       if(!Number.isFinite(priceCents))throw Error('Revisa el precio de «'+name+'».');
-      const record={name,category,priceCents,sourceId:idIndex<0?'':String(values[idIndex]||'').trim(),barcode:codeIndex<0?'':String(values[codeIndex]||'').trim(),saleUnit:saleUnit(unitIndex<0?'':values[unitIndex],name,category)};
+      const rawImage=imageIndex<0?'':String(values[imageIndex]||'').trim();
+      const imagePath=rawImage.replace(/^\\/+|\\/g,'/');
+      if(imagePath&&(imagePath.includes('..')||/[?#\\r\\n]/.test(imagePath)||!imagePath.startsWith('img/productos/biblioteca/')))throw Error('Ruta de imagen no válida para «'+name+'».');
+      const record={name,category,priceCents,sourceId:idIndex<0?'':String(values[idIndex]||'').trim(),barcode:codeIndex<0?'':String(values[codeIndex]||'').trim(),saleUnit:saleUnit(unitIndex<0?'':values[unitIndex],name,category),imagePath};
       distinct.set(normalizedText(category)+'\u0000'+normalizedText(name),record);
     }
     if(!distinct.size)throw Error('No se han encontrado filas de productos con precio.');
@@ -432,7 +436,7 @@
       knownIds.add(id);
       const product={
         id,name:row.name,description:'',category:categoryRecord.id,
-        image:staticMatch?.imagenBiblioteca||null,base_price_cents:row.priceCents,
+        image:row.imagePath||staticMatch?.imagenBiblioteca||null,base_price_cents:row.priceCents,
         sale_unit:row.saleUnit,active:true,sort_order:nextProductOrder++
       };
       planned.push({kind:'insert',row,product,category:categoryRecord,staticMatch});
@@ -481,7 +485,7 @@
             added++;
           }else{
             const productPatch={base_price_cents:item.row.priceCents,sale_unit:item.row.saleUnit};
-            if(!item.existing.image&&item.staticMatch?.imagenBiblioteca)productPatch.image=item.staticMatch.imagenBiblioteca;
+            if(!item.existing.image)productPatch.image=item.row.imagePath||item.staticMatch?.imagenBiblioteca||null;
             const {error}=await client.from('products').update(productPatch).eq('id',item.existing.id);
             if(error)throw error;
             for(const option of item.optionsToUpdate){
