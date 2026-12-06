@@ -198,6 +198,31 @@ window.PRODUCTOS.forEach(producto => {
   }
 });
 
+// Fotografías de respaldo para productos del catálogo Sysme cuyo campo "image"
+// está vacío. Se priorizan las imágenes locales de la biblioteca; para las
+// referencias sin foto local se usan las imágenes del producto publicadas por
+// su fabricante o distribuidor.
+window.RODRI_IMAGE_FOR_NAME = function (name) {
+  const key = String(name || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+  const images = [
+    [/^agua font natura\b/, 'https://www.supermercadoseljamon.com/documents/10180/892067/30050140_G.jpg'],
+    [/^pan moreno\b/, 'img/productos/biblioteca/panes/53660.jpg'],
+    [/^pan blanco\b/, 'img/productos/biblioteca/panes/53647.jpg'],
+    [/^pan chia\b/, 'img/productos/biblioteca/panes/53657.jpg'],
+    [/^molletes integrales\b/, 'img/productos/biblioteca/mostrador-v11/panes/molletes-integrales-r224.jpg'],
+    [/^molletes\b/, 'img/productos/biblioteca/panes/53658.jpg'],
+    [/^burguer patata\b/, 'img/productos/biblioteca/mostrador-v11/panes/pan-burguer-r225.jpg'],
+    [/^maletin navidul iberico 10x70\b/, 'https://www.familycom.es/cdn/shop/files/81uIwcK2aQL._AC_SL1500.jpg?v=1756984108&width=1445'],
+    [/^maletin mixto iberico\b/, 'https://www.familycom.es/cdn/shop/files/mixto7.png?v=1758046794'],
+    [/^paleta cebo iberico\b/, 'https://admin.navidul.es/sites/default/files/2026-02/3D-VITOLA-4045569_d7af7781-c11d-44d6-9240-3956449c5850.png'],
+    [/^jamon navidul 4 estaciones\b/, 'https://admin.navidul.es/sites/default/files/shopify_images/cuatro-estaciones.png'],
+    [/^mantecados con waffer sabor chocolate\b/, 'https://www.laflordeestepa.com/cdn/shop/files/mantekado-wafer-chocolate.jpg?v=1792957654&width=1200']
+  ];
+  return images.find(([pattern]) => pattern.test(key))?.[1] || '';
+};
+
 // DEMOSTRACIÓN TEMPORAL: precios estimados y opciones propuestas; no son tarifas oficiales.
 // Supabase sigue teniendo prioridad al sincronizar precios y opciones configuradas.
 window.RODRI_PRECIOS_DEMO = {

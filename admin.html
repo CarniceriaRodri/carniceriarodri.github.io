@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://ugqiomoywgpkmogcdjqn.supabase.co https://api.github.com; img-src 'self' data: blob: https://ugqiomoywgpkmogcdjqn.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://ugqiomoywgpkmogcdjqn.supabase.co https://api.github.com; img-src 'self' data: blob: https://ugqiomoywgpkmogcdjqn.supabase.co https://www.familycom.es https://admin.navidul.es https://www.supermercadoseljamon.com https://www.laflordeestepa.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none';">
 <title>Administración · Carnicería Rodri</title>
 <style>
 :root{color-scheme:light;--bg:#f5f2ed;--ink:#211a17;--muted:#766c65;--accent:#7b2e20;--line:#e4ddd5;--white:#fff}
@@ -87,6 +87,19 @@ dialog#imageDialog::backdrop{background:#211a1780}
 .category-new{border-top:1px solid #ded2c6;margin-top:22px;padding-top:12px}
 .category-new button{margin-top:12px}
 @media(max-width:480px){.category-management>summary{font-size:17px}.category-editor-row .category-row-fields{grid-template-columns:minmax(0,1fr)}.category-editor-row .category-row-actions{flex-wrap:wrap}.category-editor-row .category-row-actions button{width:100%;max-width:none}}
+</style>
+<style>
+.category-editor-title{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.category-editor-icon{width:44px;height:44px;flex:0 0 44px;display:grid;place-items:center;border-radius:12px;background:#f5eee7;font-size:25px}
+.category-editor-title strong{font-size:17px;color:#482f25}
+.category-editor-title .muted{margin-top:3px}
+.category-filter{display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fbf8f4;border-bottom:1px solid #e8ded5}
+.category-filter input{min-width:0;flex:1;background:#fff;border-radius:999px;padding:11px 15px}
+.category-filter span{flex:0 0 auto;color:#75675e;font-size:13px;font-weight:650}
+.category-search-empty{margin:0;padding:16px;background:#fff7ed;border-bottom:1px solid #ead8c7;color:#755338;font-weight:650}
+.category-section>summary.category-test h2{display:flex;align-items:center;gap:9px}
+.category-section>summary.category-test .category-icon{font-size:27px}
+@media(max-width:520px){.category-filter{align-items:stretch;flex-direction:column;gap:6px}.category-filter span{text-align:right}.category-editor-icon{width:40px;height:40px;flex-basis:40px}}
 </style>
 </head>
 <body>
@@ -179,11 +192,11 @@ dialog#imageDialog::backdrop{background:#211a1780}
   <p id="imageStatus" class="status" role="status"></p>
 </dialog>
 
-<script src="js/catalogo.js" defer></script>
+<script src="js/catalogo.js?v=4.2" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js" defer></script>
 <script src="js/image-utils.js?v=1.0" defer></script>
-<script src="js/admin.js?v=4.0" defer></script>
+<script src="js/admin.js?v=4.1" defer></script>
 </body>
 </html>

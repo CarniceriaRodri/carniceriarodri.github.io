@@ -10,6 +10,25 @@
  const isRetiredProduct = (product, categoryMap) => isRetiredCategory(product.category)
    || isRetiredCategory(categoryMap.get(String(product.category)) || '')
    || isRetiredCategory(product.name);
+ const categoryIconFor = (id,name) => {
+   const value=normalizedText(String(name||'')+' '+String(id||''));
+   if(/\bvidal\b/.test(value))return '🍩';
+   if(/dulcesol|bolleria|pasteleria|mantecados|dulce/.test(value))return '🍪';
+   if(/pan|mollete/.test(value))return '🥖';
+   if(/barbacoa|carbon|brasas/.test(value))return '🔥';
+   if(/aceituna|encurtido|pepinillo/.test(value))return '🫒';
+   if(/especia|barraca|salado/.test(value))return '🧂';
+   if(/huevo/.test(value))return '🥚';
+   if(/icarben|manteca|callos/.test(value))return '🍲';
+   if(/bebida|refresco|agua|cerveza|vino/.test(value))return '🥤';
+   if(/embutido|jamon|paleta|iberico/.test(value))return '🥓';
+   if(/pollo|ave|gallina/.test(value))return '🐔';
+   if(/pavo/.test(value))return '🦃';
+   if(/cerdo/.test(value))return '🐖';
+   if(/ternera|vacuno|buey/.test(value))return '🥩';
+   if(/precocinado|elaborado/.test(value))return '🍗';
+   return '🧺';
+ };
 
  function status(id,msg){$(id).textContent=msg}
 
@@ -103,7 +122,7 @@
    if(error){status('categoryStatus','No se pudieron cargar las categorías: '+error.message);return}
    container.innerHTML=(data||[]).map(c=>
      '<div class="category-editor-row" data-category-id="'+escapeHtml(c.id)+'">'+
-     '<strong>'+escapeHtml(c.name)+'</strong><div class="muted">Identificador: '+escapeHtml(c.id)+'</div>'+
+     '<div class="category-editor-title"><span class="category-editor-icon" aria-hidden="true">'+categoryIconFor(c.id,c.name)+'</span><div><strong>'+escapeHtml(c.name)+'</strong><div class="muted">Identificador: '+escapeHtml(c.id)+'</div></div></div>'+
      '<label>Nombre de la categoría<input data-cat-name value="'+escapeHtml(c.name)+'"></label>'+
      '<label>Descripción<input data-cat-tagline value="'+escapeHtml(c.tagline||'')+'"></label>'+
      '<div class="category-row-fields"><label>Orden de aparición<input data-cat-order type="number" value="'+Number(c.sort_order||0)+'"></label></div>'+
@@ -528,7 +547,32 @@
     finally{button.disabled=!pendingWebCatalogImport;review.disabled=false}
   });
 
+  function applyCategoryProductSearch(section,query){
+   if(!section)return;
+   const needle=normalizedText(query);
+   const products=Array.from(section.querySelectorAll('.product-unified'));
+   let visible=0;
+   products.forEach(product=>{
+     const matches=!needle||normalizedText(product.textContent).includes(needle);
+     product.hidden=!matches;
+     if(matches)visible++;
+   });
+   const empty=section.querySelector('[data-category-search-empty]');
+   if(empty)empty.hidden=visible!==0;
+   const count=section.querySelector('[data-category-search-count]');
+   if(count)count.textContent=needle?visible+' de '+products.length+' productos':products.length+' productos';
+  }
+
+  $('products').addEventListener('input',e=>{
+   const search=e.target.closest('[data-category-search]');
+   if(!search)return;
+   const section=search.closest('.category-section');
+   if(search.value.trim())section.open=true;
+   applyCategoryProductSearch(section,search.value);
+  });
+
   async function loadProducts(){
+   const previousCategorySearches=new Map(Array.from(document.querySelectorAll('[data-category-search]')).map(input=>[String(input.dataset.categorySearch),String(input.value||'')]));
    const openOptionPanels=new Set(Array.from(document.querySelectorAll('.options-details[open]')).map(el=>el.dataset.productOptions));
    status('adminStatus','Cargando productos…');
    let {data:products,error}=await client.from('products').select('id,name,description,category,image,base_price_cents,active,sort_order,sale_unit,preparations').order('sort_order');
@@ -573,8 +617,8 @@
      pavo:{name:'Pavo',icon:'🦃',color:'#80612a',bg:'#f8f4e8'},
      bebidas:{name:'Refrescos y bebidas',icon:'🥤',color:'#356b83',bg:'#edf5f8'}
    };
-   (databaseCategories||[]).filter(c=>!isRetiredCategory(c.id)&&!isRetiredCategory(c.name)).forEach(c=>{categoryMeta[c.id]={...(categoryMeta[c.id]||{icon:'📦',color:'#765c4d',bg:'#f7f2ec'}),name:c.name,tagline:c.tagline,active:c.active};});
-   products.forEach(p=>{if(!categoryMeta[p.category])categoryMeta[p.category]={name:p.category||'Sin categoría',icon:'📦',color:'#765c4d',bg:'#f7f2ec'};});
+   (databaseCategories||[]).filter(c=>!isRetiredCategory(c.id)&&!isRetiredCategory(c.name)).forEach(c=>{categoryMeta[c.id]={...(categoryMeta[c.id]||{color:'#765c4d',bg:'#f7f2ec'}),name:c.name,icon:categoryIconFor(c.id,c.name),tagline:c.tagline,active:c.active};});
+   products.forEach(p=>{if(!categoryMeta[p.category])categoryMeta[p.category]={name:p.category||'Sin categoría',icon:categoryIconFor(p.category,p.category),color:'#765c4d',bg:'#f7f2ec'};});
    const categoryOptions=Object.entries(categoryMeta).map(([id,c])=>'<option value="'+escapeHtml(id)+'">'+escapeHtml(c.name)+'</option>').join('');
    // Orden estable por categoría: cada categoría se crea una sola vez,
    // usando la categoría del catálogo actual y no el texto histórico de Supabase.
@@ -611,21 +655,26 @@
    $('products').innerHTML=groupedProducts.map(group=>{
      const categoryProducts=group.items.map(p=>{
        const cp=catalogue.find(item=>String(item.id)===String(p.id))||catalogue.find(item=>imageSlug(item.nombre)===imageSlug(p.name));
+       const imagePath=p.image||cp?.imagenBiblioteca||window.RODRI_IMAGE_FOR_NAME?.(p.name)||'';
+       const productImage=imagePublicUrl(imagePath);
        const opts=optionRows.filter(o=>String(o.product_id)===String(p.id));
        const missing=(cp?.opciones||[]).filter(label=>!opts.some(o=>String(o.label).trim().toLocaleLowerCase('es')===String(label).trim().toLocaleLowerCase('es')));
        const saved=opts.map(o=>optionMarkup(o,p)).join('');
        const pending=missing.map(label=>'<div class="option-item pending-option"><div class="option-heading"><div class="option-name">'+escapeHtml(label)+'</div><span class="option-state">Pendiente</span></div><div class="add-option-row"><input inputmode="decimal" placeholder="Precio (€)" aria-label="Precio para '+escapeHtml(label)+'" data-pending-price="'+p.id+'" data-pending-label="'+escapeHtml(label)+'"><button class="icon-button" title="Añadir opción" aria-label="Añadir opción" data-add-catalogue-option="'+p.id+'" data-option-label="'+escapeHtml(label)+'">➕</button></div></div>').join('');
        const prepValues=Array.isArray(p.preparations)?p.preparations:[];
        const prepEditor='<div class="options-content" style="padding:10px 0"><label>Tipo de venta<select data-sale-unit="'+p.id+'"><option value="">Sin definir</option><option value="kg"'+(p.sale_unit==='kg'?' selected':'')+'>Por kilo</option><option value="ud"'+(p.sale_unit==='ud'?' selected':'')+'>Por unidad</option></select></label><label style="display:block;margin-top:8px">Preparaciones gratuitas (una por línea)<textarea rows="3" data-preparations="'+p.id+'" placeholder="Filetes finos&#10;Filetes gruesos&#10;En dados">'+escapeHtml(prepValues.join('\n'))+'</textarea></label><button type="button" class="secondary" data-save-product-settings="'+p.id+'">Guardar venta y preparaciones</button></div>';
-       return '<article class="product product-unified"><div class="product-head"><div style="display:flex;align-items:center;gap:12px;min-width:0"><div class="admin-product-thumb" style="width:86px;height:86px;flex:0 0 86px;border-radius:10px;background:#f2eee9;overflow:hidden;display:grid;place-items:center">'+(imagePublicUrl(p.image||cp?.imagenBiblioteca)?'<img loading="lazy" src="'+escapeHtml(imagePublicUrl(p.image||cp?.imagenBiblioteca))+'" alt="Foto de '+escapeHtml(p.name)+'" style="width:100%;height:100%;object-fit:contain">':'<span style="font-size:11px;text-align:center;padding:5px">Sin imagen</span>')+'</div><div><div class="product-name">'+escapeHtml(p.name)+'</div><div class="category">'+escapeHtml(p.category||group.meta.name)+(p.active?'':' · Inactivo')+'</div></div></div><div class="product-head-controls"><label class="product-active-label" title="Mostrar u ocultar producto en la tienda"><span>Activo</span><input type="checkbox" data-product-active="'+escapeHtml(p.id)+'"'+(p.active?' checked':'')+' aria-label="Activar o desactivar '+escapeHtml(p.name)+'"></label><button type="button" class="image-action product-image-action" data-image-product="'+escapeHtml(p.id)+'" data-image-category="'+escapeHtml(cp?.cat||p.category||'otros')+'" data-image-product-slug="'+escapeHtml(cp?.id||p.name||p.id)+'" data-image-path="'+escapeHtml(p.image||cp?.imagenBiblioteca||'')+'" title="Gestionar imagen principal" aria-label="Gestionar imagen principal de '+escapeHtml(p.name)+'">📷 Imagen</button></div></div>'+
+       return '<article class="product product-unified"><div class="product-head"><div style="display:flex;align-items:center;gap:12px;min-width:0"><div class="admin-product-thumb" style="width:86px;height:86px;flex:0 0 86px;border-radius:10px;background:#f2eee9;overflow:hidden;display:grid;place-items:center">'+(productImage?'<img loading="lazy" src="'+escapeHtml(productImage)+'" alt="Foto de '+escapeHtml(p.name)+'" style="width:100%;height:100%;object-fit:contain">':'<span style="font-size:11px;text-align:center;padding:5px">Sin imagen</span>')+'</div><div><div class="product-name">'+escapeHtml(p.name)+'</div><div class="category">'+escapeHtml(p.category||group.meta.name)+(p.active?'':' · Inactivo')+'</div></div></div><div class="product-head-controls"><label class="product-active-label" title="Mostrar u ocultar producto en la tienda"><span>Activo</span><input type="checkbox" data-product-active="'+escapeHtml(p.id)+'"'+(p.active?' checked':'')+' aria-label="Activar o desactivar '+escapeHtml(p.name)+'"></label><button type="button" class="image-action product-image-action" data-image-product="'+escapeHtml(p.id)+'" data-image-category="'+escapeHtml(cp?.cat||p.category||'otros')+'" data-image-product-slug="'+escapeHtml(cp?.id||p.name||p.id)+'" data-image-path="'+escapeHtml(imagePath)+'" title="Gestionar imagen principal" aria-label="Gestionar imagen principal de '+escapeHtml(p.name)+'">📷 Imagen</button></div></div>'+
          '<details class="product-settings"><summary>Editar ficha del producto</summary><div class="options-content"><label>Nombre<input data-product-name="'+escapeHtml(p.id)+'" value="'+escapeHtml(p.name)+'"></label><label>Descripción<textarea rows="2" data-product-description="'+escapeHtml(p.id)+'">'+escapeHtml(p.description||'')+'</textarea></label><label>Categoría<select data-product-category="'+escapeHtml(p.id)+'">'+categoryOptions.replace('value="'+escapeHtml(p.category)+'"','value="'+escapeHtml(p.category)+'" selected')+'</select></label><label>Precio base (€)<input inputmode="decimal" data-product-base="'+escapeHtml(p.id)+'" value="'+(p.base_price_cents==null?'':(Number(p.base_price_cents)/100).toFixed(2))+'"></label><label>Orden<input type="number" data-product-order="'+escapeHtml(p.id)+'" value="'+Number(p.sort_order||0)+'"></label><button type="button" class="secondary" data-save-product-details="'+escapeHtml(p.id)+'">Guardar ficha</button><button type="button" data-delete-product="'+escapeHtml(p.id)+'" style="background:#9c2929;margin-left:8px">Eliminar producto</button></div></details>'+ 
          '<details class="options-details" data-product-options="'+p.id+'"'+(openOptionPanels.has(String(p.id))?' open':'')+'><summary>'+(group.key==='bebidas'?'Variedades y formatos':'Preparaciones y opciones')+' <span class="muted">'+opts.length+' guardadas · '+missing.length+' pendientes</span></summary><div class="options-content">'+
          '<details class="product-settings"><summary>Venta y preparaciones gratuitas</summary>'+prepEditor+'</details>'+(saved||'')+(pending||'')+
          '<div class="option" style="margin-top:14px;font-weight:700;color:var(--ink)">'+(group.key==='bebidas'?'Añadir variedad y formato':'Añadir preparación u opción')+'</div><div class="add-option-row"><label class="sr-only" for="new-label-'+p.id+'">Nombre opción</label><input id="new-label-'+p.id+'" placeholder="'+(group.key==='bebidas'?'Ej. Fanta naranja · botella 1,5 L':'Nombre de la opción')+'"><label class="sr-only" for="new-price-'+p.id+'">Precio (€)</label><input id="new-price-'+p.id+'" inputmode="decimal" placeholder="Precio (€)"><button class="icon-button" aria-label="Añadir opción" data-add-option="'+p.id+'">➕</button></div></div></details></article>';
      }).join('');
-     const sectionOpen=hadCategoryPanels&&openCategoryPanels.has(String(group.key));
-     return '<details class="category-section" data-category-section="'+escapeHtml(group.key)+'"'+(sectionOpen?' open':'')+'><summary class="category-test" style="--cat-color:'+group.meta.color+';--cat-bg:'+group.meta.bg+'"><h2><span class="category-icon" aria-hidden="true">'+group.meta.icon+'</span> '+escapeHtml(group.meta.name)+'</h2><p>Gestiona aquí todos los productos y sus opciones</p></summary>'+categoryProducts+'<div class="category-close-row"><button type="button" class="secondary" data-close-category>Cerrar categoría</button></div></details>';
+     const searchValue=previousCategorySearches.get(String(group.key))||'';
+     const sectionOpen=(hadCategoryPanels&&openCategoryPanels.has(String(group.key)))||!!searchValue.trim();
+     const categoryLabel='Buscar productos en '+group.meta.name;
+     return '<details class="category-section" data-category-section="'+escapeHtml(group.key)+'"'+(sectionOpen?' open':'')+'><summary class="category-test" style="--cat-color:'+group.meta.color+';--cat-bg:'+group.meta.bg+'"><h2><span class="category-icon" aria-hidden="true">'+group.meta.icon+'</span> '+escapeHtml(group.meta.name)+'</h2><p>Gestiona aquí todos los productos y sus opciones</p></summary><div class="category-filter"><label class="sr-only" for="category-search-'+escapeHtml(group.key)+'">'+escapeHtml(categoryLabel)+'</label><input id="category-search-'+escapeHtml(group.key)+'" type="search" data-category-search="'+escapeHtml(group.key)+'" value="'+escapeHtml(searchValue)+'" placeholder="Buscar producto en '+escapeHtml(group.meta.name)+'" autocomplete="off"><span data-category-search-count>'+group.items.length+' productos</span></div><p class="category-search-empty" data-category-search-empty hidden>No hay productos que coincidan en esta categoría.</p>'+categoryProducts+'<div class="category-close-row"><button type="button" class="secondary" data-close-category>Cerrar categoría</button></div></details>';
    }).join('');
+   document.querySelectorAll('.category-section').forEach(section=>applyCategoryProductSearch(section,section.querySelector('[data-category-search]')?.value||''));
    status('adminStatus',products.length+' productos cargados.');
    await loadCategoriesEditor();
 

@@ -67,7 +67,27 @@
     if (value.toLowerCase().endsWith('.jpg')) value = value.slice(0, -4);
     return img(value, 600, 450);
   };
-  const imageForProduct = (product) => publicImageUrl(product?.imageUrl || product?.imagenBiblioteca || product?.img) || 'img/logo.jpg';
+  const imageForProduct = (product) => publicImageUrl(product?.imageUrl || product?.imagenBiblioteca || product?.img || window.RODRI_IMAGE_FOR_NAME?.(product?.nombre)) || 'img/logo.jpg';
+
+  function categoryIconFor(category) {
+    const value = normalize(String(category?.nombre || '') + ' ' + String(category?.id || ''));
+    if (/\bvidal\b/.test(value)) return '🍩';
+    if (/dulcesol|bolleria|pasteleria|mantecados|dulce/.test(value)) return '🍪';
+    if (/pan|mollete/.test(value)) return '🥖';
+    if (/barbacoa|carbon|brasas/.test(value)) return '🔥';
+    if (/aceituna|encurtido|pepinillo/.test(value)) return '🫒';
+    if (/especia|barraca|salado/.test(value)) return '🧂';
+    if (/huevo/.test(value)) return '🥚';
+    if (/icarben|manteca|callos/.test(value)) return '🍲';
+    if (/bebida|refresco|agua|cerveza|vino/.test(value)) return '🥤';
+    if (/embutido|jamon|paleta|iberico/.test(value)) return '🥓';
+    if (/pollo|ave|gallina/.test(value)) return '🐔';
+    if (/pavo/.test(value)) return '🦃';
+    if (/cerdo/.test(value)) return '🐖';
+    if (/ternera|vacuno|buey/.test(value)) return '🥩';
+    if (/precocinado|elaborado/.test(value)) return '🍗';
+    return '🧺';
+  }
 
   const escapeHtml = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -108,8 +128,8 @@
   const inactiveProductIds = new Set();
   function renderCatalogo() {
     $('#chips').innerHTML =
-      `<button type="button" class="chip is-active" data-chip="todo">Todo</button>` +
-      CATEGORIAS.map((c) => `<button type="button" class="chip" data-chip="${escapeHtml(c.id)}">${escapeHtml(c.nombre)}</button>`).join('');
+      `<button type="button" class="chip is-active" data-chip="todo"><span class="chip-icon" aria-hidden="true">☷</span>Todo</button>` +
+      CATEGORIAS.map((c) => `<button type="button" class="chip" data-chip="${escapeHtml(c.id)}"><span class="chip-icon" aria-hidden="true">${categoryIconFor(c)}</span>${escapeHtml(c.nombre)}</button>`).join('');
 
     $('#secciones').innerHTML = CATEGORIAS.map((c, i) => {
       // Solo se muestran productos que conservan al menos una opción activa.
@@ -118,6 +138,7 @@
       return `
         <section class="cat" id="cat-${escapeHtml(c.id)}" data-cat="${escapeHtml(c.id)}">
           <header class="cat-head">
+            <span class="cat-icon" aria-hidden="true">${categoryIconFor(c)}</span>
             <span class="cat-n">${String(i + 1).padStart(2, '0')}</span>
             <div>
               <h3>${escapeHtml(c.nombre)}</h3>
@@ -977,7 +998,7 @@
           opciones: options.map(o => String(o.label)),
           cantidades: unit === 'ud' ? ['1 unidad', '2 unidades', '4 unidades', '6 unidades'] : ['250 gr', '500 gr', '750 gr', '1 kg'],
           preparations: Array.isArray(row.preparations) ? row.preparations : [],
-          imageUrl: publicImageUrl(row.image) || legacy.imagenBiblioteca || '',
+          imageUrl: publicImageUrl(row.image) || publicImageUrl(legacy.imagenBiblioteca || window.RODRI_IMAGE_FOR_NAME?.(row.name)) || '',
           preciosOpciones: {},
           optionImages: {},
           factoresOpciones: {}
