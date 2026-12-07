@@ -161,7 +161,7 @@ a { color: inherit; }
 
 .chips {
   position: sticky; top: var(--topbar); z-index: 20; display: grid; grid-auto-flow: column;
-  grid-template-rows: repeat(2, 78px); grid-auto-columns: clamp(96px, 9.5vw, 126px);
+  grid-template-rows: repeat(2, 92px); grid-auto-columns: clamp(112px, 10.5vw, 144px);
   gap: .5rem; overflow-x: auto; overflow-y: hidden;
   padding: .65rem 0; margin: 0 0 .75rem; background: var(--paper); scrollbar-width: none;
   border-bottom: 1px solid var(--line);
@@ -563,7 +563,7 @@ textarea { resize: vertical; }
   .catalogo-head { align-items: stretch; gap: .85rem; }
   .catalogo-head h2 { font-size: clamp(1.9rem, 8vw, 2.45rem); }
   .search { flex: 1 1 100%; border-radius: 14px; }
-  .chips { top: var(--topbar); grid-template-rows: repeat(2, 66px); grid-auto-columns: clamp(92px, 27vw, 112px); gap: .38rem; padding: .5rem 0; margin-bottom: .3rem; }
+  .chips { top: var(--topbar); grid-template-rows: repeat(2, 82px); grid-auto-columns: clamp(108px, 32vw, 136px); gap: .38rem; padding: .5rem 0; margin-bottom: .3rem; }
   .chip.category-tile { border-radius: 10px; }
   .category-tile-label { right: .25rem; bottom: .24rem; left: .3rem; font-size: .72rem; }
   .cat { padding-top: 1rem; }
