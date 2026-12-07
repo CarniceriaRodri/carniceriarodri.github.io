@@ -6,6 +6,11 @@
  const centsFromInput = value => Math.round(Number(String(value).replace(',', '.')) * 100);
  const normalizedText = value => String(value || '').normalize('NFD')
    .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_-]/g,' ').trim();
+ const compareSpanish = (a,b) => String(a||'').localeCompare(String(b||''),'es',{sensitivity:'base',numeric:true});
+ const canonicalCategoryName = value => {
+   const name=normalizedText(value);
+   return name==='refrescos y bebidas'?'bebidas':name;
+ };
  const isRetiredCategory = value => /\b(conejo|conejos|cordero|corderos|caza|cabrito|cabritos|cabrita|cabritas)\b/.test(normalizedText(value));
  const isRetiredProduct = (product, categoryMap) => isRetiredCategory(product.category)
    || isRetiredCategory(categoryMap.get(String(product.category)) || '')
@@ -130,7 +135,7 @@
    if(!container)return;
    const {data,error}=await client.from('categories').select('id,name,tagline,sort_order,active').order('sort_order');
    if(error){status('categoryStatus','No se pudieron cargar las categorías: '+error.message);return}
-   container.innerHTML=(data||[]).map(c=>
+   container.innerHTML=(data||[]).slice().sort((a,b)=>compareSpanish(a.name,b.name)).map(c=>
      '<div class="category-editor-row" data-category-id="'+escapeHtml(c.id)+'">'+
      '<div class="category-editor-title"><span class="category-editor-icon" aria-hidden="true">'+categoryIconFor(c.id,c.name)+'</span><div><strong>'+escapeHtml(c.name)+'</strong><div class="muted">Identificador: '+escapeHtml(c.id)+'</div></div></div>'+
      '<label>Nombre de la categoría<input data-cat-name value="'+escapeHtml(c.name)+'"></label>'+
@@ -309,26 +314,57 @@
     const nameIndex=indexOf(['producto','nombre','name','articulo','articuloenventa']);
     const categoryIndex=indexOf(['categoria','category','familia','seccion']);
     const priceIndex=indexOf(['pvp','precio','price','importe','preciounidad','precioporkilo','preciokg']);
+    const netPriceIndex=indexOf(['precio','neto','precioneto','baseimponible']);
+    const taxIndex=indexOf(['imp','impuesto','iva','porcentajeimpuesto']);
+    const costIndex=indexOf(['preciocoste','coste','cost']);
+    const benefitIndex=indexOf(['beneficio','benefit']);
     const idIndex=indexOf(['id','idsysme','idarticulo','idproducto']);
     const codeIndex=indexOf(['codbarras','codigobarras','barcode','ean','codigo']);
     const unitIndex=indexOf(['unidad','tipoventa','saleunit','unit','unidadventa']);
     const imageIndex=indexOf(['imagen','image','imagenruta','rutaimagen','imagepath','foto']);
     if(nameIndex<0||priceIndex<0)throw Error('Faltan las columnas Producto y Pvp (o Nombre y Precio).');
-    const parseCents=value=>{
+    const parseSimpleAmount=value=>{
       let raw=String(value||'').trim().replace(/[€\s]/g,'').replace(/[^\d,.-]/g,'');
       if(!raw)return NaN;
-      const comma=raw.lastIndexOf(','),dot=raw.lastIndexOf('.');
+      const commas=(raw.match(/,/g)||[]).length,dots=(raw.match(/\./g)||[]).length;
       let normalized=raw;
-      if(comma>=0&&dot>=0){
-        normalized=comma>dot?raw.replace(/\./g,'').replace(',', '.'):raw.replace(/,/g,'');
-      }else if(comma>=0){
-        const pieces=raw.split(',');
-        normalized=pieces.length===2&&pieces[1].length<=2?pieces[0]+'.'+pieces[1]:raw.replace(/,/g,'');
-      }else if(dot>=0&&((raw.match(/\./g)||[]).length>1)){
-        const pieces=raw.split('.');
-        normalized=pieces.slice(0,-1).join('')+'.'+pieces[pieces.length-1];
+      if((commas<=1&&dots<=1&&!(commas&&dots&&raw.indexOf(',')<raw.indexOf('.'))) || (commas===1&&dots>1&&raw.lastIndexOf(',')>raw.lastIndexOf('.'))){
+        normalized=raw.includes(',')?raw.replace(/\./g,'').replace(',', '.'):raw;
+        const amount=Number(normalized);
+        if(Number.isFinite(amount))return amount;
       }
-      const amount=Number(normalized);
+      return NaN;
+    };
+    const decimalCandidates=value=>{
+      const digits=String(value||'').replace(/\D/g,'');
+      if(digits.length<2)return [Number(digits||0)];
+      const candidates=[];
+      for(let split=0;split<Math.min(5,digits.length);split++){
+        candidates.push(split===0?Number('0.'+digits):Number(digits.slice(0,split)+'.'+digits.slice(split)));
+      }
+      return candidates;
+    };
+    const readPrice=(pvp,net,taxRaw,costRaw,benefitRaw)=>{
+      const raw=String(pvp||'').trim();
+      const simple=parseSimpleAmount(raw);
+      if(Number.isFinite(simple))return simple;
+      const parsedTax=parseSimpleAmount(taxRaw),tax=Number.isFinite(parsedTax)?parsedTax:0;
+      const parsedCost=parseSimpleAmount(costRaw),cost=Number.isFinite(parsedCost)?parsedCost:0;
+      const nets=decimalCandidates(net),pvps=decimalCandidates(raw);
+      const near=(a,b)=>Math.abs(a-b)/Math.max(a,.01)<.02;
+      const valid=pvps.filter(a=>nets.some(b=>near(a,b*(1+tax/100)))).sort((a,b)=>a-b);
+      const benefit=String(benefitRaw||'').trim();
+      if(cost>0&&benefit){
+        const sign=benefit.startsWith('-')?-1:1;
+        for(const candidateBenefit of decimalCandidates(benefit))for(const price of valid)for(const netAmount of nets){
+          if(Math.abs(netAmount-(cost+sign*candidateBenefit))<.02&&near(price,netAmount*(1+tax/100)))return price;
+        }
+      }
+      const minimum=cost>0?cost*.8:.3;
+      return valid.find(value=>value>=minimum)??NaN;
+    };
+    const parseCents=(value,values)=>{
+      const amount=readPrice(value,values[netPriceIndex],values[taxIndex],values[costIndex],values[benefitIndex]);
       return Number.isFinite(amount)&&amount>0&&amount<=9999999.99?Math.round(amount*100):NaN;
     };
     const saleUnit=(unit,name,category)=>{
@@ -345,7 +381,7 @@
       const values=usable[r],name=String(values[nameIndex]||'').trim();
       if(!name)continue;
       const category=String(categoryIndex<0?'':values[categoryIndex]||'').trim()||'General';
-      const priceCents=parseCents(values[priceIndex]);
+      const priceCents=parseCents(values[priceIndex],values);
       if(!Number.isFinite(priceCents))throw Error('Revisa el precio de «'+name+'».');
       const rawImage=imageIndex<0?'':String(values[imageIndex]||'').trim();
       const imagePath=rawImage.replace(/\\/g,'/').replace(/^\/+/,'');
@@ -381,9 +417,10 @@
     const categories=snapshot.categories||[],products=snapshot.products||[],options=snapshot.options||[];
     const categoryById=new Map(categories.map(category=>[String(category.id),category]));
     const categoryByName=new Map(categories.map(category=>[normalizedText(category.name),category]));
+    const findCategory=value=>categoryById.get(String(value))||categoryByName.get(normalizedText(value))||categories.find(category=>canonicalCategoryName(category.name)===canonicalCategoryName(value))||null;
     const productById=new Map(products.map(product=>[String(product.id),product]));
     const productsByName=new Map();
-    for(const product of products){
+    for(const product of products.slice().sort((a,b)=>Number(b.active===true)-Number(a.active===true)||Number(a.sort_order||0)-Number(b.sort_order||0)||compareSpanish(a.id,b.id))){
       const key=normalizedText(product.name);
       if(!productsByName.has(key))productsByName.set(key,[]);
       productsByName.get(key).push(product);
@@ -402,30 +439,41 @@
     const standardOptionLabels=new Set(['unidad','por unidad','unidad de venta','por kilo','kilo','kg','ud','precio','precio base','a granel','venta']);
     const staticCategoryName=value=>{
       const category=categoryById.get(String(value));
-      return normalizedText(category?.name||value);
+      return canonicalCategoryName(category?.name||value);
     };
     const findExisting=row=>{
       const sourceId=String(row.sourceId||'');
       const idMatch=sourceId?productById.get(sourceId):null;
       if(idMatch&&normalizedText(idMatch.name)===normalizedText(row.name)&&!usedProductIds.has(String(idMatch.id)))return idMatch;
       const named=productsByName.get(normalizedText(row.name))||[];
-      const rowCategory=normalizedText(row.category);
+      const rowCategory=canonicalCategoryName(row.category);
       const sameCategory=named.filter(product=>{
         const currentCategory=categoryById.get(String(product.category));
-        return normalizedText(currentCategory?.name||product.category)===rowCategory||normalizedText(product.category)===rowCategory;
+        return canonicalCategoryName(currentCategory?.name||product.category)===rowCategory||canonicalCategoryName(product.category)===rowCategory;
       }).filter(product=>!usedProductIds.has(String(product.id)));
-      if(sameCategory.length===1)return sameCategory[0];
+      if(sameCategory.length)return sameCategory[0];
       const available=named.filter(product=>!usedProductIds.has(String(product.id)));
-      return available.length===1?available[0]:null;
+      return available[0]||null;
     };
     const findStatic=row=>{
       const named=catalogue.filter(product=>normalizedText(product.nombre)===normalizedText(row.name));
-      const sameCategory=named.filter(product=>staticCategoryName(product.cat)===normalizedText(row.category));
+      const sameCategory=named.filter(product=>staticCategoryName(product.cat)===canonicalCategoryName(row.category));
       if(sameCategory.length===1)return sameCategory[0];
       return named.length===1?named[0]:null;
     };
     for(const row of rows){
       if(isRetiredCategory(row.category)||isRetiredCategory(row.name))continue;
+      const categoryKey=canonicalCategoryName(row.category);
+      let categoryRecord=findCategory(row.category);
+      if(!categoryRecord){
+        categoryRecord=pendingCategories.get(categoryKey);
+        if(!categoryRecord){
+          let id=webProductSlug(row.category),suffix=2;
+          while(categoryById.has(id)||categories.some(item=>String(item.id)===id)||newCategories.some(item=>item.id===id))id=webProductSlug(row.category)+'-'+suffix++;
+          categoryRecord={id,name:row.category,tagline:'',sort_order:nextCategoryOrder,active:true};
+          nextCategoryOrder+=10;newCategories.push(categoryRecord);pendingCategories.set(categoryKey,categoryRecord);categoryById.set(id,categoryRecord);
+        }
+      }
       const existing=findExisting(row);
       if(existing){
         usedProductIds.add(String(existing.id));
@@ -443,19 +491,8 @@
             if(base)optionsToUpdate=[base];else ambiguousOptions=true;
           }
         }
-        planned.push({kind:'update',row,existing,optionsToUpdate,reactivateOption,addDefaultOption,ambiguousOptions,staticMatch});
+        planned.push({kind:'update',row,existing,category:categoryRecord,optionsToUpdate,reactivateOption,addDefaultOption,ambiguousOptions,staticMatch});
         continue;
-      }
-      let categoryRecord=categoryByName.get(normalizedText(row.category))||categoryById.get(row.category);
-      const categoryKey=normalizedText(row.category);
-      if(!categoryRecord){
-        categoryRecord=pendingCategories.get(categoryKey);
-        if(!categoryRecord){
-          let id=webProductSlug(row.category),suffix=2;
-          while(categoryById.has(id)||categories.some(item=>String(item.id)===id)||newCategories.some(item=>item.id===id))id=webProductSlug(row.category)+'-'+suffix++;
-          categoryRecord={id,name:row.category,tagline:'',sort_order:nextCategoryOrder,active:true};
-          nextCategoryOrder+=10;newCategories.push(categoryRecord);pendingCategories.set(categoryKey,categoryRecord);categoryById.set(id,categoryRecord);
-        }
       }
       const staticMatch=findStatic(row);
       let id=staticMatch&&staticMatch.id&&!knownIds.has(String(staticMatch.id))?String(staticMatch.id):'mostrador-'+webProductSlug(row.category)+'-'+webProductSlug(row.name);
@@ -473,11 +510,17 @@
     const newProductCount=planned.filter(item=>item.kind==='insert').length;
     const updateCount=planned.filter(item=>item.kind==='update').length;
     const ambiguousOptionCount=planned.filter(item=>item.ambiguousOptions).length;
-    return {rows:planned,newCategories,newProductCount,updateCount,ambiguousOptionCount,sourceRowCount:rows.length};
+    const extraProducts=products.filter(product=>!usedProductIds.has(String(product.id)));
+    const categoryUpdates=[...new Map(planned.map(item=>item.category).filter(category=>category&&!category.active).map(category=>[String(category.id),category])).values()];
+    return {rows:planned,newCategories,categoryUpdates,extraProducts,newProductCount,updateCount,ambiguousOptionCount,sourceRowCount:rows.length};
   }
   $('catalogCsvFile').addEventListener('change',()=>{
     pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;$('catalogCsvPreview').textContent='';
     status('catalogCsvStatus','');
+  });
+  $('catalogCsvHideUnlisted').addEventListener('change',()=>{
+    pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;$('catalogCsvPreview').textContent='';
+    status('catalogCsvStatus','Vuelve a revisar el CSV para aplicar esta opción.');
   });
   $('reviewCatalogCsv').addEventListener('click',async()=>{
     const file=$('catalogCsvFile').files?.[0];
@@ -488,18 +531,28 @@
       if(raw.includes('\uFFFD'))raw=new TextDecoder('windows-1252').decode(bytes);
       const rows=parseWebCatalogCsvText(raw.replace(/^\uFEFF/,''));
       const plan=buildWebCatalogImportPlan(rows,await fetchWebCatalogImportSnapshot());
-      pendingWebCatalogImport={rows,fileName:file.name};
-      $('catalogCsvPreview').textContent=rows.length+' productos: '+plan.updateCount+' existentes, '+plan.newProductCount+' nuevos, '+plan.newCategories.length+' categorías nuevas.'+(plan.ambiguousOptionCount?' '+plan.ambiguousOptionCount+' productos tienen varias opciones con precios distintos; se conservarán para revisión.':'');
+      pendingWebCatalogImport={rows,fileName:file.name,replaceCatalog:$('catalogCsvHideUnlisted').checked};
+      const sample=plan.extraProducts.slice(0,8).map(product=>product.name).join(', ');
+      const hiddenPreview=pendingWebCatalogImport.replaceCatalog
+        ?(plan.extraProducts.length
+          ?' Se ocultarán '+plan.extraProducts.length+' productos que no aparecen en el CSV'+(sample?' (por ejemplo: '+sample+(plan.extraProducts.length>8?'…':'')+').' : '.')
+          :' No hay productos fuera del CSV.')+' Se podrán reactivar desde el panel.'
+        :'';
+      $('catalogCsvPreview').textContent=rows.length+' productos: '+plan.updateCount+' existentes, '+plan.newProductCount+' nuevos, '+plan.newCategories.length+' categorías nuevas.'+hiddenPreview+(plan.ambiguousOptionCount?' '+plan.ambiguousOptionCount+' productos tienen varias opciones con precios distintos; se conservarán para revisión.':'');
       $('importCatalogCsv').disabled=false;status('catalogCsvStatus','Archivo revisado: '+file.name+'.');
     }catch(error){pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;status('catalogCsvStatus','No se pudo revisar: '+(error.message||String(error)))}
     finally{button.disabled=false}
   });
-  async function applyWebCatalogImport(plan){
+  async function applyWebCatalogImport(plan,hideUnlisted){
     for(const category of plan.newCategories){
       const {error}=await client.from('categories').insert(category);
       if(error)throw Error('No se pudo crear la categoría «'+category.name+'»: '+error.message);
     }
-    let added=0,updated=0,failed=0;const failures=[];
+    for(const category of plan.categoryUpdates||[]){
+      const {error}=await client.from('categories').update({active:true}).eq('id',category.id);
+      if(error)throw Error('No se pudo activar la categoría «'+category.name+'»: '+error.message);
+    }
+    let added=0,updated=0,hidden=0,failed=0;const failures=[];
     const operations=plan.rows;
     for(let start=0;start<operations.length;start+=5){
       const batch=operations.slice(start,start+5);
@@ -513,7 +566,7 @@
             if(optionError)throw optionError;
             added++;
           }else{
-            const productPatch={base_price_cents:item.row.priceCents,sale_unit:item.row.saleUnit};
+            const productPatch={base_price_cents:item.row.priceCents,sale_unit:item.row.saleUnit,active:true,category:item.category.id};
             if(!item.existing.image)productPatch.image=item.row.imagePath||item.staticMatch?.imagenBiblioteca||null;
             const {error}=await client.from('products').update(productPatch).eq('id',item.existing.id);
             if(error)throw error;
@@ -535,8 +588,17 @@
         }catch(error){failed++;failures.push(item.row.name+': '+(error.message||String(error)))}
       }));
     }
+    if(hideUnlisted){
+      const extras=plan.extraProducts||[];
+      for(let start=0;start<extras.length;start+=50){
+        const batch=extras.slice(start,start+50);
+        const {error}=await client.from('products').update({active:false}).in('id',batch.map(product=>product.id));
+        if(error){failed+=batch.length;failures.push('No se pudieron ocultar '+batch.length+' productos: '+error.message)}
+        else hidden+=batch.length;
+      }
+    }
     await loadProducts();
-    return {added,updated,failed,failures,ambiguous:plan.ambiguousOptionCount};
+    return {added,updated,hidden,failed,failures,ambiguous:plan.ambiguousOptionCount};
   }
   $('importCatalogCsv').addEventListener('click',async()=>{
     if(!pendingWebCatalogImport)return;
@@ -545,14 +607,15 @@
     try{
       const snapshot=await fetchWebCatalogImportSnapshot();
       const plan=buildWebCatalogImportPlan(pendingWebCatalogImport.rows,snapshot);
-      const message='Se importarán '+plan.updateCount+' productos existentes y '+plan.newProductCount+' nuevos. Las fotos y la visibilidad existentes se conservan; las opciones con precios distintos no se modifican. ¿Continuar?';
+      const hideUnlisted=pendingWebCatalogImport.replaceCatalog;
+      const message='Se importarán '+plan.updateCount+' productos existentes y '+plan.newProductCount+' nuevos.'+(hideUnlisted?' Se ocultarán '+plan.extraProducts.length+' productos que no aparecen en el CSV.':'')+' Las fotos existentes se conservan y las opciones con precios distintos no se modifican. ¿Continuar?';
       if(!confirm(message)){status('catalogCsvStatus','Importación cancelada.');return}
       status('catalogCsvStatus','Actualizando precios y productos…');
-      const result=await applyWebCatalogImport(plan);
+      const result=await applyWebCatalogImport(plan,hideUnlisted);
       pendingWebCatalogImport=null;$('importCatalogCsv').disabled=true;
       $('catalogCsvPreview').textContent='';
       $('catalogCsvFile').value='';
-      status('catalogCsvStatus','Importación terminada: '+result.updated+' productos actualizados, '+result.added+' nuevos y '+result.failed+' errores.'+(result.ambiguous?' · '+result.ambiguous+' con varias opciones de precios conservadas para revisión.':'')+(result.failures.length?' '+result.failures.slice(0,3).join(' | '):''));
+      status('catalogCsvStatus','Importación terminada: '+result.updated+' productos actualizados, '+result.added+' nuevos'+(result.hidden?' y '+result.hidden+' productos ocultos':'')+', '+result.failed+' errores.'+(result.ambiguous?' · '+result.ambiguous+' con varias opciones de precios conservadas para revisión.':'')+(result.failures.length?' '+result.failures.slice(0,3).join(' | '):''));
     }catch(error){status('catalogCsvStatus','La importación quedó incompleta: '+(error.message||String(error)))}
     finally{button.disabled=!pendingWebCatalogImport;review.disabled=false}
   });
@@ -629,15 +692,16 @@
    };
    (databaseCategories||[]).filter(c=>!isRetiredCategory(c.id)&&!isRetiredCategory(c.name)).forEach(c=>{categoryMeta[c.id]={...(categoryMeta[c.id]||{color:'#765c4d',bg:'#f7f2ec'}),name:c.name,icon:categoryIconFor(c.id,c.name),tagline:c.tagline,active:c.active};});
    products.forEach(p=>{if(!categoryMeta[p.category])categoryMeta[p.category]={name:p.category||'Sin categoría',icon:categoryIconFor(p.category,p.category),color:'#765c4d',bg:'#f7f2ec'};});
-   const categoryOptions=Object.entries(categoryMeta).map(([id,c])=>'<option value="'+escapeHtml(id)+'">'+escapeHtml(c.name)+'</option>').join('');
-   // Orden estable por categoría: cada categoría se crea una sola vez,
-   // usando la categoría del catálogo actual y no el texto histórico de Supabase.
+   const categoryEntries=Object.entries(categoryMeta).sort(([,a],[,b])=>compareSpanish(a.name,b.name));
+   const categoryOrder=new Map(categoryEntries.map(([id],index)=>[id,index]));
+   const categoryOptions=categoryEntries.map(([id,c])=>'<option value="'+escapeHtml(id)+'">'+escapeHtml(c.name)+'</option>').join('');
+   // El panel presenta categorías y productos por orden alfabético.
    const catalogueById=new Map(catalogue.map(item=>[String(item.id),item]));
    products.sort((a,b)=>{
-     const ca=Object.keys(categoryMeta).indexOf(a.category||'');
-     const cb=Object.keys(categoryMeta).indexOf(b.category||'');
+     const ca=categoryOrder.get(a.category||'')??Number.MAX_SAFE_INTEGER;
+     const cb=categoryOrder.get(b.category||'')??Number.MAX_SAFE_INTEGER;
      if(ca!==cb)return ca-cb;
-     return Number(a.sort_order||0)-Number(b.sort_order||0);
+     return compareSpanish(a.name,b.name)||Number(a.sort_order||0)-Number(b.sort_order||0);
    });
 
    const {data:options,error:optError}=await client.from('product_options').select('id,product_id,label,image,show_image,price_cents,active,sort_order').order('sort_order');
@@ -654,7 +718,7 @@
      'elaborados de la casa','pollo y aves','vacuno y ternera'
    ]);
    const normalizarCategoria=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-   const groupedProducts=Object.keys(categoryMeta).filter(categoryKey=>
+   const groupedProducts=categoryEntries.map(([categoryKey])=>categoryKey).filter(categoryKey=>
      !categoriasOcultas.has(normalizarCategoria(categoryMeta[categoryKey].name))
    ).map(categoryKey=>({
      key:categoryKey,
