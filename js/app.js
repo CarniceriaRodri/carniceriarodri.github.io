@@ -186,23 +186,25 @@
   }
 
   function renderCatalogo() {
+    const activeCategory = $('.chip.is-active')?.dataset.chip || 'todo';
+    const previousOptions = new Map($$('.card').map(card => [card.dataset.id, $('[data-field="opcion"]', card)?.value || '']));
     const grupos = [...CATEGORIAS]
       .sort((a, b) => compareSpanish(a.nombre, b.nombre))
       .map(c => ({
         categoria: c,
         productos: PRODUCTOS
-          .filter(p => p.cat === c.id && !inactiveProductIds.has(String(p.id)) && (p.precioDemo === true || (Array.isArray(p.opciones) && p.opciones.length > 0)))
+          .filter(p => p.cat === c.id && !inactiveProductIds.has(String(p.id)))
           .sort((a, b) => compareSpanish(a.nombre, b.nombre))
       }))
       .filter(group => group.productos.length > 0);
 
     $('#chips').innerHTML =
-      `<button type="button" class="chip category-tile is-active" data-chip="todo" aria-label="Ver todos los productos"><img class="category-tile-photo" src="img/hero.jpg" alt="" aria-hidden="true"><span class="category-tile-label">Todo</span></button>` +
+      `<button type="button" class="chip category-tile${activeCategory === 'todo' ? ' is-active' : ''}" data-chip="todo" aria-label="Ver todos los productos"><img class="category-tile-photo" src="img/hero.jpg" alt="" aria-hidden="true"><span class="category-tile-label">Todo</span></button>` +
       grupos.map(({ categoria, productos }) => {
         const representative = productos.find(productHasPhoto);
         const photo = representative ? imageForProduct(representative) : 'img/hero.jpg';
         const exactFallback = representative ? publicImageUrl(window.RODRI_IMAGE_FOR_NAME?.(representative.nombre)) : '';
-        return `<button type="button" class="chip category-tile" data-chip="${escapeHtml(categoria.id)}" aria-label="Ver categoría ${escapeHtml(categoria.nombre)}"><img class="category-tile-photo" src="${escapeHtml(photo)}"${exactFallback ? ` data-product-fallback="${escapeHtml(exactFallback)}"` : ''} alt="" aria-hidden="true" loading="lazy"><span class="category-tile-label">${escapeHtml(categoria.nombre)}</span></button>`;
+        return `<button type="button" class="chip category-tile${activeCategory === categoria.id ? ' is-active' : ''}" data-chip="${escapeHtml(categoria.id)}" aria-label="Ver categoría ${escapeHtml(categoria.nombre)}"><img class="category-tile-photo" src="${escapeHtml(photo)}"${exactFallback ? ` data-product-fallback="${escapeHtml(exactFallback)}"` : ''} alt="" aria-hidden="true" loading="lazy"><span class="category-tile-label">${escapeHtml(categoria.nombre)}</span></button>`;
       }).join('');
 
     $('#secciones').innerHTML = grupos.map(({ categoria: c, productos }, i) => {
@@ -219,7 +221,14 @@
           <div class="grid">${productos.map(card).join('')}</div>
         </section>`;
     }).join('');
-    document.querySelectorAll('.card').forEach(actualizarPrecioCantidad);
+    if (!$('[data-chip].is-active')) $('[data-chip="todo"]')?.classList.add('is-active');
+    filtrar();
+    document.querySelectorAll('.card').forEach(card => {
+      const select = $('[data-field="opcion"]', card);
+      const previous = previousOptions.get(card.dataset.id);
+      if (select && previous && Array.from(select.options).some(option => option.value === previous)) select.value = previous;
+      actualizarPrecioCantidad(card);
+    });
   }
 
   function card(p) {
@@ -911,15 +920,6 @@
       $$('.chip').forEach((c) => c.classList.toggle('is-active', c === chip));
       filtrar();
 
-      // Desplazar la barra horizontal para mantener visible la categoría seleccionada.
-      // scrollIntoView con inline:center actúa sobre la barra desplazable en móvil.
-      chip.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-        inline: 'center'
-      });
-
-      $('#catalogo').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     const inc = e.target.closest('[data-inc]');
@@ -1010,7 +1010,7 @@
     String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_-]/g, ' ')
   );
 
-  async function sincronizarPrecios() {
+  async function sincronizarPrecios({ preserveOnError = false } = {}) {
     const supabaseUrl = 'https://ugqiomoywgpkmogcdjqn.supabase.co/rest/v1/';
     const publicKey = 'sb_publishable_FU3fmq19uyZ4jUmF_uhFgg_ywVmFPrL';
     const headers = { apikey: publicKey };
@@ -1062,10 +1062,9 @@
           !/^al gusto$/i.test(String(o.label||'').trim()) &&
           !(impossibleFillet && /filetes|medallones|dados para guiso/i.test(normalizarClave(o.label))));
         const options = matchedOptions.length ? matchedOptions : fallbackOptions;
-        if (!options.length) continue;
         const baseCents = Number(row.base_price_cents);
         const base = Number.isFinite(baseCents) && baseCents > 0
-          ? baseCents / 100 : Number(options[0].price_cents) / 100;
+          ? baseCents / 100 : Number(options[0]?.price_cents) / 100;
         if (!(base > 0)) continue;
         const legacy = original.get(String(row.id)) || {};
         const unit = row.sale_unit === 'ud' ? 'ud' : (row.sale_unit === 'kg' ? 'kg' : (legacy.saleUnit || (legacy.precio && /\/ud/i.test(legacy.precio) ? 'ud' : 'kg')));
@@ -1113,6 +1112,7 @@
       return true;
     } catch (error) {
       console.error('Catálogo no disponible:', error);
+      if (preserveOnError) return false;
       PRODUCTOS.splice(0, PRODUCTOS.length);
       CATEGORIAS.splice(0, CATEGORIAS.length);
       cart = [];
@@ -1137,4 +1137,32 @@
       document.querySelectorAll('.card [data-field="opcion"]').forEach(option => option.dispatchEvent(new Event('change', { bubbles: true })));
     }
   }); 
+
+  // La web consulta la misma lista de precios que el mostrador y conserva
+  // categoría, búsqueda y posición al mostrar los cambios recibidos.
+  const signatureForPublishedPrices = () => JSON.stringify(PRODUCTOS.map(product => [
+    product.id, product.precio, product.saleUnit, product.opciones,
+    product.preciosOpciones, product.imageUrl
+  ]));
+  const refreshPublishedPrices = async () => {
+    if (document.hidden || document.activeElement?.closest('.card')) return;
+    const before = signatureForPublishedPrices();
+    const scrollY = window.scrollY;
+    const chips = $('#chips');
+    const chipsScrollLeft = chips?.scrollLeft || 0;
+    if (!await sincronizarPrecios({ preserveOnError: true })) return;
+    const after = signatureForPublishedPrices();
+    if (before === after) return;
+    renderCatalogo();
+    renderCart();
+    document.querySelectorAll('.card [data-field="opcion"]').forEach(option =>
+      option.dispatchEvent(new Event('change', { bubbles: true }))
+    );
+    if (chips) chips.scrollLeft = chipsScrollLeft;
+    window.scrollTo({ top: scrollY, behavior: 'auto' });
+  };
+  setInterval(refreshPublishedPrices, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshPublishedPrices();
+  });
 })();
