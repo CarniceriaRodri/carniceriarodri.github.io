@@ -313,7 +313,8 @@
     const indexOf=aliases=>headers.findIndex(header=>aliases.includes(header));
     const nameIndex=indexOf(['producto','nombre','name','articulo','articuloenventa']);
     const categoryIndex=indexOf(['categoria','category','familia','seccion']);
-    const priceIndex=indexOf(['pvp','precio','price','importe','preciounidad','precioporkilo','preciokg']);
+    const exactIndex=aliases=>{for(const alias of aliases){const index=headers.indexOf(alias);if(index>=0)return index}return -1};
+    const priceIndex=exactIndex(['pvp','precio','price','importe','preciounidad','precioporkilo','preciokg']);
     const netPriceIndex=indexOf(['precio','neto','precioneto','baseimponible']);
     const taxIndex=indexOf(['imp','impuesto','iva','porcentajeimpuesto']);
     const costIndex=indexOf(['preciocoste','coste','cost']);
