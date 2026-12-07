@@ -589,3 +589,7 @@ textarea { resize: vertical; }
 @media (max-width: 350px) {
   .grid { grid-template-columns: 1fr; }
 }
+
+/* Sin saltos al cambiar de categoría: el navegador no reajusta el scroll. */
+#secciones { overflow-anchor: none; }
+.chips { overscroll-behavior-x: contain; }

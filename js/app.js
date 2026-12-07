@@ -917,9 +917,17 @@
     }
     const chip = e.target.closest('[data-chip]');
     if (chip) {
+      // Las categorías no se mueven y los productos empiezan desde arriba al instante.
+      const strip = $('#chips');
+      const stripLeft = strip ? strip.scrollLeft : 0;
       $$('.chip').forEach((c) => c.classList.toggle('is-active', c === chip));
       filtrar();
-
+      if (strip) strip.scrollLeft = stripLeft;
+      const list = $('#secciones');
+      if (strip && list) {
+        const gap = list.getBoundingClientRect().top - strip.getBoundingClientRect().bottom;
+        if (gap < 0) window.scrollTo({ top: window.scrollY + gap - 8, behavior: 'instant' });
+      }
       return;
     }
     const inc = e.target.closest('[data-inc]');
