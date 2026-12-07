@@ -924,10 +924,13 @@
       filtrar();
       if (strip) {
         strip.scrollLeft = stripLeft;
-        // Solo avanza o retrocede si la categoría pulsada queda cerca de un borde.
-        const sr = strip.getBoundingClientRect(), cr = chip.getBoundingClientRect(), step = cr.width * 2;
-        if (cr.right > sr.right - cr.width * 0.6) strip.scrollTo({ left: stripLeft + step, behavior: 'smooth' });
-        else if (cr.left < sr.left + cr.width * 0.6) strip.scrollTo({ left: Math.max(0, stripLeft - step), behavior: 'smooth' });
+        // La categoría y la que tiene debajo están en la misma columna: se comportan igual.
+        // Solo se mueve la tira si la columna pulsada toca un borde; entonces la deja con
+        // una casilla de margen para que la de al lado no provoque el movimiento contrario.
+        const sr = strip.getBoundingClientRect(), cr = chip.getBoundingClientRect(), w = cr.width;
+        const fromLeft = cr.left - sr.left;
+        if (cr.right > sr.right - w * 0.35) strip.scrollTo({ left: Math.max(0, stripLeft + fromLeft - w), behavior: 'smooth' });
+        else if (cr.left < sr.left + w * 0.35 && stripLeft > 0) strip.scrollTo({ left: Math.max(0, stripLeft + fromLeft - (sr.width - 2 * w)), behavior: 'smooth' });
       }
       const list = $('#secciones');
       if (strip && list) {
