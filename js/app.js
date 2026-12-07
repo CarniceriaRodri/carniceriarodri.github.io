@@ -922,7 +922,13 @@
       const stripLeft = strip ? strip.scrollLeft : 0;
       $$('.chip').forEach((c) => c.classList.toggle('is-active', c === chip));
       filtrar();
-      if (strip) strip.scrollLeft = stripLeft;
+      if (strip) {
+        strip.scrollLeft = stripLeft;
+        // Solo avanza o retrocede si la categoría pulsada queda cerca de un borde.
+        const sr = strip.getBoundingClientRect(), cr = chip.getBoundingClientRect(), step = cr.width * 2;
+        if (cr.right > sr.right - cr.width * 0.6) strip.scrollTo({ left: stripLeft + step, behavior: 'smooth' });
+        else if (cr.left < sr.left + cr.width * 0.6) strip.scrollTo({ left: Math.max(0, stripLeft - step), behavior: 'smooth' });
+      }
       const list = $('#secciones');
       if (strip && list) {
         const gap = list.getBoundingClientRect().top - strip.getBoundingClientRect().bottom;
