@@ -551,8 +551,8 @@ textarea { resize: vertical; }
 .card-body h4 { min-height: 0; margin: 0; }
 .card-desc { min-height: 0; margin: 0; }
 .card-precio { display: grid; gap: .08rem; width: fit-content; max-width: 100%; margin: 0; padding: .32rem .5rem; border-radius: 8px; background: #f5eae0; font-size: 1.02rem; }
-.card-price-unit { font: 800 1rem/1.1 var(--display); color: var(--blood); }
-.card-price-total { font: 500 .78rem/1.15 var(--body); color: var(--ink-2); }
+.card-price-total { font: 800 1.12rem/1.1 var(--display); color: var(--blood); }
+.card-price-unit { font: 500 .72rem/1.15 var(--body); color: var(--ink-2); opacity: .8; }
 .card-fields { gap: .36rem; margin-top: 0; padding-top: 0; }
 .card-fields label { gap: .15rem; }
 .card-fields select { min-height: 44px; }
@@ -581,8 +581,8 @@ textarea { resize: vertical; }
   .card-fields span { font-size: .56rem; letter-spacing: .05em; }
   .card-fields select { min-height: 38px; padding: .45rem 1.45rem .45rem .5rem; font-size: .76rem; }
   .card-precio { padding: .25rem .4rem; font-size: .9rem; }
-  .card-price-unit { font-size: .88rem; }
-  .card-price-total { font-size: .68rem; }
+  .card-price-total { font-size: .98rem; }
+  .card-price-unit { font-size: .66rem; }
   .btn-add { min-height: 39px; gap: .24rem; padding: .5rem .3rem; font-size: .73rem; }
 }
 

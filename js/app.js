@@ -802,11 +802,11 @@
     const unit = (String(p.precio || '').match(/\/(kg|ud)/i) || [null, p.saleUnit || 'kg'])[1];
     const amountText = (unitPrice * factor).toFixed(2).replace('.', ',') + ' €';
     const quantityText = quantity.value.replace(/\s*-\s*[\d.,]+\s*€/g, '').trim();
-    if (unit === 'kg') {
-      priceEl.innerHTML = `<strong class="card-price-unit">${unitPrice.toFixed(2).replace('.', ',')} €/kg</strong><small class="card-price-total">${amountText} · ${escapeHtml(quantityText)}</small>`;
-    } else {
-      priceEl.innerHTML = `<strong class="card-price-total">${amountText} · ${escapeHtml(quantityText)}</strong>`;
-    }
+    // Protagonismo para lo que elige el cliente (cantidad e importe); el precio por kilo queda como referencia.
+    const chosen = `<strong class="card-price-total">${escapeHtml(quantityText)} · ${amountText}</strong>`;
+    priceEl.innerHTML = unit === 'kg'
+      ? `${chosen}<small class="card-price-unit">${unitPrice.toFixed(2).replace('.', ',')} €/kg</small>`
+      : chosen;
     cardEl.dataset.priceIsQuantity = 'true';
     cardEl.dataset.baseUnitPrice = unitPrice.toFixed(2).replace('.', ',') + ' €/' + unit;
   }
