@@ -134,15 +134,78 @@
 
   // ——— Catálogo ———
   const inactiveProductIds = new Set();
-  function renderCatalogo() {
-    $('#chips').innerHTML =
-      `<button type="button" class="chip is-active" data-chip="todo"><span class="chip-icon" aria-hidden="true">☷</span>Todo</button>` +
-      CATEGORIAS.map((c) => `<button type="button" class="chip" data-chip="${escapeHtml(c.id)}"><span class="chip-icon" aria-hidden="true">${categoryIconFor(c)}</span>${escapeHtml(c.nombre)}</button>`).join('');
+  const compareSpanish = (a, b) => String(a || '').localeCompare(String(b || ''), 'es', { sensitivity: 'base', numeric: true });
+  const genericUnitOption = value => /^(?:unidad(?:es)?|ud(?:s)?|por unidad|kg|kilo|kilos|por kilo)$/i.test(String(value || '').trim());
 
-    $('#secciones').innerHTML = CATEGORIAS.map((c, i) => {
-      // Solo se muestran productos que conservan al menos una opción activa.
-      const productos = PRODUCTOS.filter((p) => p.cat === c.id && !inactiveProductIds.has(String(p.id)) && (p.precioDemo === true || (Array.isArray(p.opciones) && p.opciones.length > 0)));
-      if (!productos.length) return '';
+  function isMeatProduct(product) {
+    if (product?.saleUnit !== 'kg') return false;
+    const category = CATEGORIAS.find(item => String(item.id) === String(product.cat));
+    const text = normalize([product.cat, category?.nombre, product.nombre].filter(Boolean).join(' '));
+    return /\b(cerdo|iberico|ternera|pollo|pavo|gallina|ave|barbacoa|carne|carnes|embutido)\b/.test(text);
+  }
+
+  function getMeatPreparationChoices(product) {
+    if (!isMeatProduct(product)) return [];
+    const configured = Array.isArray(product.preparations)
+      ? product.preparations.map(value => String(value || '').trim()).filter(Boolean)
+      : [];
+    if (configured.length) return configured;
+
+    const name = normalize(product.nombre || '');
+    if (/\b(chorizo|morcilla|manteca|pella|pajarilla|hueso|espinazo|corteza|chicharron)\b/.test(name)) return [];
+    if (/\balitas?\b/.test(name)) return ['Enteras', 'En trozos'];
+    if (/\b(filete|chuleta|entrecot|solomillo|lomo|babilla|presa|secreto|lagartito|jamon|paleta)\b/.test(name)) {
+      return ['Filetes finos', 'Filetes gruesos', 'En trozos'];
+    }
+    return ['Filetes finos', 'Filetes gruesos', 'En trozos'];
+  }
+
+  function optionChoicesFor(product) {
+    const priceChoices = (Array.isArray(product.opciones) ? product.opciones : [])
+      .map(value => String(value || '').trim())
+      .filter(value => value && !genericUnitOption(value));
+    const prepChoices = getMeatPreparationChoices(product);
+    const allChoices = [...priceChoices, ...prepChoices];
+    const seen = new Set();
+    return allChoices.filter(value => {
+      const key = normalize(value);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function defaultOptionFor(product) {
+    const choices = optionChoicesFor(product);
+    if (isMeatProduct(product)) return choices[0] || product?.opciones?.[0] || '';
+    return choices.length > 1 ? choices[0] : '';
+  }
+
+  function productHasPhoto(product) {
+    return Boolean(product?.imageUrl || product?.imagenBiblioteca || product?.img || window.RODRI_IMAGE_FOR_NAME?.(product?.nombre));
+  }
+
+  function renderCatalogo() {
+    const grupos = [...CATEGORIAS]
+      .sort((a, b) => compareSpanish(a.nombre, b.nombre))
+      .map(c => ({
+        categoria: c,
+        productos: PRODUCTOS
+          .filter(p => p.cat === c.id && !inactiveProductIds.has(String(p.id)) && (p.precioDemo === true || (Array.isArray(p.opciones) && p.opciones.length > 0)))
+          .sort((a, b) => compareSpanish(a.nombre, b.nombre))
+      }))
+      .filter(group => group.productos.length > 0);
+
+    $('#chips').innerHTML =
+      `<button type="button" class="chip category-tile is-active" data-chip="todo" aria-label="Ver todos los productos"><img class="category-tile-photo" src="img/hero.jpg" alt="" aria-hidden="true"><span class="category-tile-label">Todo</span></button>` +
+      grupos.map(({ categoria, productos }) => {
+        const representative = productos.find(productHasPhoto);
+        const photo = representative ? imageForProduct(representative) : 'img/hero.jpg';
+        const exactFallback = representative ? publicImageUrl(window.RODRI_IMAGE_FOR_NAME?.(representative.nombre)) : '';
+        return `<button type="button" class="chip category-tile" data-chip="${escapeHtml(categoria.id)}" aria-label="Ver categoría ${escapeHtml(categoria.nombre)}"><img class="category-tile-photo" src="${escapeHtml(photo)}"${exactFallback ? ` data-product-fallback="${escapeHtml(exactFallback)}"` : ''} alt="" aria-hidden="true" loading="lazy"><span class="category-tile-label">${escapeHtml(categoria.nombre)}</span></button>`;
+      }).join('');
+
+    $('#secciones').innerHTML = grupos.map(({ categoria: c, productos }, i) => {
       return `
         <section class="cat" id="cat-${escapeHtml(c.id)}" data-cat="${escapeHtml(c.id)}">
           <header class="cat-head">
@@ -160,7 +223,13 @@
   }
 
   function card(p) {
-    const keywords = [p.nombre, p.desc, ...p.opciones].join(' ').toLowerCase();
+    const choices = optionChoicesFor(p);
+    const isMeat = isMeatProduct(p);
+    const showChoiceSelect = choices.length > 1;
+    const optionSelect = showChoiceSelect
+      ? `<label><span>${isMeat ? 'Corte o preparación' : 'Opción'}</span><select data-field="opcion">${choices.map((o) => `<option>${escapeHtml(o)}</option>`).join('')}</select></label>`
+      : '';
+    const keywords = [p.nombre, p.desc, ...(p.opciones || []), ...(p.preparations || [])].join(' ').toLowerCase();
     return `
       <article class="card${p.cat === 'bebidas' ? ' card--bebidas' : ''}" data-id="${escapeHtml(p.id)}" data-search="${escapeHtml(normalize(keywords))}">
         <div class="card-img">
@@ -170,14 +239,10 @@
         </div>
         <div class="card-body">
           <h4>${escapeHtml(p.nombre)}</h4>
-          <p class="card-desc">${escapeHtml(p.desc)}</p>
+          ${p.desc ? `<p class="card-desc">${escapeHtml(p.desc)}</p>` : ''}
           <div class="card-fields">
-            <label>
-              <span>${escapeHtml(p.opcionLabel)}</span>
-              <select data-field="opcion">${p.opciones.map((o) => `<option>${escapeHtml(o)}</option>`).join('')}</select>
-            </label>
             <p class="card-precio" data-price>${escapeHtml(p.precio || 'Selecciona una opción para ver el precio')} </p>
-            ${p.preparations && p.preparations.length ? '<label><span>Preparación</span><select data-field="preparacion"><option value="">Sin preparación</option>'+p.preparations.map(x => '<option>'+escapeHtml(x)+'</option>').join('')+'</select></label>' : ''}
+            ${optionSelect}
             <label>
               <span>Cantidad</span>
               <select data-field="cantidad">${p.cantidades.map((o) => `<option>${escapeHtml(o)}</option>`).join('')}</select>
@@ -263,12 +328,16 @@
       const precioTexto = precioNum > 0
         ? `<span class="line-precio">${subtotal.toFixed(2).replace('.', ',')} €</span>`
         : '';
+      const detalles = [
+        l.opcion && !genericUnitOption(l.opcion) ? l.opcion : '',
+        isMeatProduct(p) ? l.preparacion : ''
+      ].filter(Boolean).join(' · ');
       return `
         <li class="line">
           <img src="${escapeHtml(l.img ? publicImageUrl(l.img) : imageForProduct(p))}" alt="" width="60" height="60" loading="lazy" decoding="async">
           <div class="line-info">
             <strong>${escapeHtml(p.nombre)}</strong>
-            <span>${escapeHtml(l.cantidad)} · ${escapeHtml(l.opcion)}${l.preparacion ? ' · ' + escapeHtml(l.preparacion) : ''}</span>
+            <span>${escapeHtml(l.cantidad)}${detalles ? ' · ' + escapeHtml(detalles) : ''}</span>
             ${precioTexto}
           </div>
           <div class="stepper" aria-label="Unidades">
@@ -599,7 +668,8 @@
       const uds = l.uds > 1 ? `${l.uds} × ` : '';
       const { cantidadNum, unidadStr, precioNum, factorPeso } = calcularLinea(l, p);
       const sub = Number((precioNum * cantidadNum * factorPeso).toFixed(2));
-      return `• ${uds}*${p ? p.nombre : l.id}* — ${l.cantidad} (${l.opcion}${l.preparacion ? ' · ' + l.preparacion : ''}) → ${sub.toFixed(2).replace('.', ',')} €`;
+      const detalles = [l.opcion && !genericUnitOption(l.opcion) ? l.opcion : '', p && isMeatProduct(p) ? l.preparacion : ''].filter(Boolean).join(' · ');
+      return `• ${uds}*${p ? p.nombre : l.id}* — ${l.cantidad}${detalles ? ' (' + detalles + ')' : ''} → ${sub.toFixed(2).replace('.', ',')} €`;
     });
 
     const submitBtn = checkoutForm.querySelector('button[type="submit"]');
@@ -686,7 +756,7 @@
   function actualizarImagenTarjeta(cardEl, mostrarOpcion) {
     const product = PRODUCTOS.find(item => String(item.id) === String(cardEl?.dataset.id));
     const image = cardEl?.querySelector('.card-img img');
-    const option = cardEl?.querySelector('[data-field="opcion"]')?.value || '';
+    const option = cardEl?.querySelector('[data-field="opcion"]')?.value || defaultOptionFor(product);
     if (!product || !image) return;
     const selected = mostrarOpcion ? imagenDeOpcion(product, option) : null;
     image.onerror = () => { image.onerror = null; image.removeAttribute('srcset'); image.src = img(product.img, 600, 450); };
@@ -708,7 +778,7 @@
     const priceEl = cardEl.querySelector('[data-price]');
     const quantity = cardEl.querySelector('[data-field="cantidad"]');
     if (!p || !priceEl || !quantity) return;
-    const key = normalizarClave(cardEl.querySelector('[data-field="opcion"]')?.value || '');
+    const key = normalizarClave(cardEl.querySelector('[data-field="opcion"]')?.value || defaultOptionFor(p));
     const match = String(p.precio || '').replace(',', '.').match(/[0-9]+(?:\.[0-9]+)?/);
     if (!match) return;
     const base = Number(match[0]);
@@ -721,7 +791,13 @@
     const factor = /\b(gr|gramos|gramo|grs)\b/.test(label) ? amount / 1000 : amount;
     if (!Number.isFinite(factor) || factor <= 0) return;
     const unit = (String(p.precio || '').match(/\/(kg|ud)/i) || [null, p.saleUnit || 'kg'])[1];
-    priceEl.textContent = (unitPrice * factor).toFixed(2).replace('.', ',') + ' € · ' + quantity.value.replace(/\s*-\s*[\d.,]+\s*€/g,'').trim();
+    const amountText = (unitPrice * factor).toFixed(2).replace('.', ',') + ' €';
+    const quantityText = quantity.value.replace(/\s*-\s*[\d.,]+\s*€/g, '').trim();
+    if (unit === 'kg') {
+      priceEl.innerHTML = `<strong class="card-price-unit">${unitPrice.toFixed(2).replace('.', ',')} €/kg</strong><small class="card-price-total">${amountText} · ${escapeHtml(quantityText)}</small>`;
+    } else {
+      priceEl.innerHTML = `<strong class="card-price-total">${amountText} · ${escapeHtml(quantityText)}</strong>`;
+    }
     cardEl.dataset.priceIsQuantity = 'true';
     cardEl.dataset.baseUnitPrice = unitPrice.toFixed(2).replace('.', ',') + ' €/' + unit;
   }
@@ -820,8 +896,8 @@
       const c = add.closest('.card');
       const p = PRODUCTOS.find((x) => x.id === c.dataset.id);
       const cantidad = $('[data-field="cantidad"]', c).value;
-      const opcion = $('[data-field="opcion"]', c).value;
-      const preparacion = c.querySelector('[data-field="preparacion"]')?.value || '';
+      const opcion = $('[data-field="opcion"]', c)?.value || defaultOptionFor(p);
+      const preparacion = '';
       const imagenSeleccionada = c.dataset.selectedImage || imageForProduct(p);
       addToCart(p.id, cantidad, opcion, imagenSeleccionada, preparacion);
       actualizarImagenTarjeta(c, false);
@@ -1002,7 +1078,6 @@
           precio: base.toFixed(2).replace('.', ',') + ' €/' + unit,
           precioDemo: false,
           saleUnit: unit,
-          opcionLabel: legacy.opcionLabel || (unit === 'ud' ? 'Variedad o formato' : 'Corte o preparación'),
           opciones: options.map(o => String(o.label)),
           cantidades: unit === 'ud' ? ['1 unidad', '2 unidades', '4 unidades', '6 unidades'] : ['250 gr', '500 gr', '750 gr', '1 kg'],
           preparations: Array.isArray(row.preparations) ? row.preparations : [],
@@ -1025,7 +1100,15 @@
       })));
       const validProductIds = new Set(published.map(p => p.id));
       cart = cart.filter(item => validProductIds.has(item.id)
-        && published.some(p => p.id === item.id && p.opciones.includes(item.opcion)));
+        && published.some(p => p.id === item.id && (!item.opcion || p.opciones.includes(item.opcion))))
+        .map(item => {
+          const product = published.find(p => p.id === item.id);
+          return {
+            ...item,
+            opcion: !isMeatProduct(product) && genericUnitOption(item.opcion) ? '' : item.opcion,
+            preparacion: isMeatProduct(product) ? item.preparacion || '' : ''
+          };
+        });
       save();
       return true;
     } catch (error) {
