@@ -146,20 +146,53 @@
 
   function getMeatPreparationChoices(product) {
     if (!isMeatProduct(product)) return [];
+
+    const name = normalize(product.nombre || '');
+    const category = normalize(
+      CATEGORIAS.find(item => String(item.id) === String(product.cat))?.nombre || product.cat
+    );
     const configured = Array.isArray(product.preparations)
       ? product.preparations.map(value => String(value || '').trim()).filter(Boolean)
       : [];
-    if (configured.length) return configured;
 
-    const name = normalize(product.nombre || '');
-    if (/\b(chorizo|morcilla|manteca|pella|pajarilla|hueso|espinazo|corteza|chicharron)\b/.test(name)) return [];
-    if (/\balitas?\b/.test(name)) return ['Enteras', 'En trozos'];
-    if (/\b(filete|chuleta|entrecot|solomillo|lomo|babilla|presa|secreto|lagartito|jamon|paleta)\b/.test(name)) {
-      return ['Filetes finos', 'Filetes gruesos', 'En trozos'];
+    // Los maletines, packs y surtidos cerrados no se preparan como un corte de carne.
+    if (/\b(maletin|pack|lote|surtido|estuche)\b/.test(name) || /\b\d+\s*x\s*\d+\s*(?:gr|g)\b/.test(name)) return [];
+
+    // Embutidos de pieza y cortes que no se ofrecen como filetes.
+    if (/\b(choriz\w*|morcill\w*|salami\w*|salchichon\w*|fuet\w*|longaniz\w*|sobrasad\w*|butifarr\w*|hues\w*|espinaz\w*|cortez\w*|chicharron\w*|orej\w*|rab\w*|manitas|pella|pajarilla)\b/.test(name)) return [];
+
+    // Los elaborados ya vienen formados; no necesitan opciones genéricas de fileteado.
+    if (/\b(pinchit\w*|hamburgues\w*|albondig\w*|flamenquin\w*|san jacob\w*|fajit\w*|lagrimit\w*|empanad\w*|croquet\w*)\b/.test(name)) return [];
+
+    if (/\balitas?\b/.test(name)) return configured.length ? configured : ['Enteras', 'En trozos'];
+
+    const deliCategory = /\b(embutidos?|charcuteria|fiambres?)\b/.test(category);
+    if (deliCategory) {
+      const suitable = configured.filter(value =>
+        /\b(lonchas?|rodajas?|tacos?|entero|entera|pieza)\b/.test(normalize(value))
+      );
+      if (suitable.length) return suitable;
+      if (/\b(jamon|paleta|bacon|carne mechada|fiambre|choped|chopped|mortadela|pechuga|lomo|queso|pollo relleno)\b/.test(name)) {
+        return ['Lonchas finas', 'Lonchas normales'];
+      }
+      return [];
     }
-    return ['Filetes finos', 'Filetes gruesos', 'En trozos'];
-  }
 
+    // Evita pedir filetes de costilla: se puede dejar en tiras o trocear.
+    if (/\bcostill\w*\b/.test(name)) return ['En tiras', 'En trozos'];
+    if (configured.length) return configured;
+    if (/\b(filetes?|filet)\b/.test(name)) return ['Finos', 'Normales', 'Gruesos'];
+    if (/\b(chuletas?|entrecot)\b/.test(name)) return ['Finas', 'Normales', 'Gruesas'];
+    if (/\b(pollo entero|gallina entera|pavo entero)\b/.test(name)) return ['Entero', 'En cuartos', 'En trozos'];
+    if (/\b(lomo|jamon|paleta) enter[oa]\b/.test(name)) return ['Pieza entera', 'En filetes', 'En trozos'];
+    if (/\b(trocitos|troceado|guiso|para guisar)\b/.test(name)) return [];
+    if (/\b(lomo|solomillo|babilla|cadera|contra|tapa|presa|secreto|lagartito|jamon|paleta|pechuga)\b/.test(name)) {
+      return ['Filetes finos', 'Filetes normales', 'En trozos'];
+    }
+
+    // Si el nombre no identifica un corte, no mostramos preparaciones supuestas.
+    return [];
+  }
   function optionChoicesFor(product) {
     const priceChoices = (Array.isArray(product.opciones) ? product.opciones : [])
       .map(value => String(value || '').trim())
@@ -1095,7 +1128,7 @@
           precioDemo: false,
           saleUnit: unit,
           opciones: options.map(o => String(o.label)),
-          cantidades: unit === 'ud' ? ['1 unidad', '2 unidades', '4 unidades', '6 unidades'] : ['250 gr', '500 gr', '750 gr', '1 kg'],
+          cantidades: unit === 'ud' ? ['1 unidad', '2 unidades', '4 unidades', '6 unidades'] : ['1 kg', '100 gr', '200 gr', '250 gr', '300 gr', '500 gr', '750 gr'],
           preparations: Array.isArray(row.preparations) ? row.preparations : [],
           imageUrl: publicImageUrl(row.image) || publicImageUrl(legacy.imagenBiblioteca || window.RODRI_IMAGE_FOR_NAME?.(row.name)) || '',
           preciosOpciones: {},
