@@ -335,7 +335,7 @@ textarea { resize: vertical; }
 
 .cart-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
 .line { display: grid; grid-template-columns: 60px 1fr auto; gap: .9rem; align-items: center; background: #fffaf2; border: 1px solid var(--line); border-radius: 12px; padding: .6rem; }
-.line img { width: 60px; height: 60px; border-radius: 8px; object-fit: cover; }
+.line img { width: 60px; height: 60px; border-radius: 8px; object-fit: contain; background: #f5f2ed; padding: 2px; }
 .line-info { display: grid; gap: .15rem; min-width: 0; }
 .line-info strong { font: 700 1rem var(--display); }
 .line-info span { font-size: .82rem; color: var(--muted); }
@@ -523,7 +523,7 @@ textarea { resize: vertical; }
   padding: 0; overflow: hidden; border: 1.5px solid var(--line); border-radius: 12px;
   background: #d7c7b5; color: #fff; scroll-snap-align: start; text-align: left;
 }
-.category-tile-photo { position: absolute; inset: 0; display: block; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; object-fit: cover !important; padding: 0 !important; }
+.category-tile-photo { position: absolute; inset: 0; display: block; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; object-fit: contain !important; object-position: center !important; padding: .35rem !important; background: #d7c7b5; }
 .category-tile::after { content: ''; position: absolute; inset: 35% 0 0; background: linear-gradient(transparent, rgba(20, 14, 12, .82)); pointer-events: none; }
 .category-tile-label { position: absolute; z-index: 1; right: .3rem; bottom: .28rem; left: .4rem; color: #fff; font: 700 .78rem/1.12 var(--body); text-shadow: 0 1px 3px rgba(0,0,0,.7); }
 .chip.category-tile:hover { border-color: var(--blood); transform: translateY(-1px); }
