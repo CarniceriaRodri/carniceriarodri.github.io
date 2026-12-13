@@ -37,6 +37,7 @@ public class BleBridge {
 
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic writeChar;
+    private int pendingWriteCallbackId = -1;
     private BluetoothLeScanner scanner;
     private int pendingRequestId = -1;
     private String pendingDeviceName;
@@ -191,8 +192,9 @@ public class BleBridge {
 
             @Override
             public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic characteristic, int status) {
-                Integer id = (Integer) characteristic.getTag();
-                if (id == null) return;
+                if (pendingWriteCallbackId == -1) return;
+                int id = pendingWriteCallbackId;
+                pendingWriteCallbackId = -1;
                 if (status == BluetoothGatt.GATT_SUCCESS) resolve(id, null);
                 else reject(id, "NetworkError", "La impresora no respondió a un paquete de datos.");
             }
@@ -216,7 +218,7 @@ public class BleBridge {
                 ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
         characteristic.setValue(Base64.decode(base64, Base64.DEFAULT));
-        characteristic.setTag(callbackId);
+        pendingWriteCallbackId = callbackId;
         writeChar = characteristic;
         if (!gatt.writeCharacteristic(characteristic)) {
             reject(callbackId, "NetworkError", "No se pudo enviar el paquete a la impresora.");
